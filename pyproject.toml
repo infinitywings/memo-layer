@@ -16,6 +16,9 @@ rka-memory = "rka_memory.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8.0"]
+e4 = [
+    "claude-agent-sdk>=0.2.189",
+]
 
 [build-system]
 requires = ["hatchling"]
