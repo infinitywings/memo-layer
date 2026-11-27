@@ -197,6 +197,13 @@ def _choice(value: Any, allowed: frozenset[str], key: str) -> str:
     return value
 
 
+def _yaml_off(value: Any) -> Any:
+    """YAML reads a bare `off` as false. Without this, `background: off` fails
+    to load, and since a hook never breaks the agent, every hook then does
+    nothing and says so only in hook-errors.log."""
+    return "off" if value is False else value
+
+
 def _flag(value: Any, key: str) -> bool:
     if not isinstance(value, bool):
         raise ValueError(f"{key} must be true or false, got {value!r}")
@@ -342,7 +349,8 @@ def from_dict(raw: dict[str, Any]) -> Config:
         miner_api_key_env=raw["miner"].get("api_key_env"),
         miner_extract_rules=_flag(raw["miner"].get("extract_rules", True), "miner.extract_rules"),
         graph_anchors=_flag(raw.get("graph", {}).get("anchors", True), "graph.anchors"),
-        hooks_background=_choice(raw.get("hooks", {}).get("background", "spawn"), BACKGROUND, "hooks.background"),
+        hooks_background=_choice(_yaml_off(raw.get("hooks", {}).get("background", "spawn")), BACKGROUND,
+                                 "hooks.background"),
         hooks_guard=_flag(raw.get("hooks", {}).get("guard", True), "hooks.guard"),
         skills_dir=Path(raw["skills"]["dir"]).expanduser(),
         skills_export_files=_flag(raw["skills"].get("export_files", True), "skills.export_files"),

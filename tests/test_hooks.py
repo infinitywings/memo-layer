@@ -871,3 +871,13 @@ def test_the_guard_denies_a_codex_patch_into_the_ledger_with_one_reply(memory, p
     out = fire_codex(capsys, "PreToolUse", {**a, "turn_id": "t", "tool_name": "apply_patch", "tool_use_id": "p",
                                             "tool_input": {"command": patch}})
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+def test_a_bare_off_in_yaml_turns_background_work_off(tmp_path, monkeypatch):
+    """YAML reads `background: off` as false. Rejecting that made every hook
+    fail to load its config, which a hook reports only in hook-errors.log."""
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text("hooks:\n  background: off\n")
+    monkeypatch.setenv("RKA_MEMORY_CONFIG", str(cfg_file))
+    monkeypatch.setenv("RKA_MEMORY_DIR", str(tmp_path))
+    assert config_mod.load().hooks_background == "off"
