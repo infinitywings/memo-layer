@@ -453,7 +453,7 @@ def _label_one(
         why = "the user's check printed its words in two sessions" if attested else "independent grounding in enough distinct sessions"
     elif attested and cfg.trials.entry == "threshold" and not meets_l2(support, cfg):
         why = "hypothesis: model-made support only"
-    elif attested and not cfg.outcome.command:
+    elif attested and not (cfg.outcome.command or world.pins):
         why = "hypothesis: no outcome check is configured to test it"
     elif not attested and rec.spec.kind in DESCRIPTIVE:
         why = "independent grounding below threshold"

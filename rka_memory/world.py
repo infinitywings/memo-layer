@@ -148,6 +148,8 @@ class World:
     # Runner checks (DESIGN_V2 8) and trial coins (5.3), in log order.
     checks: list[Event] = field(default_factory=list)
     trials: list[Event] = field(default_factory=list)
+    # Project -> the user's latest pin of its tests (docs/E5.md).
+    pins: dict[str, Event] = field(default_factory=dict)
 
     def replaced_by(self, record_id: str) -> list[Amendment]:
         """The user's revision-mode replacements of a record, oldest first."""
@@ -386,7 +388,14 @@ def _cost(world: World, ev: Event) -> None:
     sess.mined_through = max(through, sess.mined_through if sess.mined_through is not None else -1)
 
 
+def _tests_pinned(world: World, ev: Event) -> None:
+    project = ev.payload.get("project")
+    if isinstance(project, str) and project:
+        world.pins[project] = ev
+
+
 _FOLD = {
+    Kind.TESTS_PINNED: _tests_pinned,
     Kind.SESSION_START: _session_start,
     Kind.SESSION_END: _session_end,
     Kind.JUDGMENT: _judgment,

@@ -232,17 +232,23 @@ def _outcome_check(memory: Memory, session_id: str) -> list[Event]:
     Its due mark goes into the log first: a hook killed during the check
     leaves the session owing a result, which counts against promotion."""
     state = memory.session_state(session_id)
-    if not memory.cfg.outcome.command or not state.project:
+    pinned = memory.world().pins.get(state.project or "")
+    if not state.project or not (memory.cfg.outcome.command or pinned):
         return []
     memory.append(Event.new(Kind.CHECK, Actor.RUNNER, session_id, {"check": "outcome", "status": "due"}, state_hash=state.hash()))
-    return runner_checks.outcome_events(Path(state.project), memory.cfg, session_id, state)
+    pin = dict(pinned.payload) if pinned else None
+    return runner_checks.outcome_events(Path(state.project), memory.cfg, session_id, state, pin=pin)
 
 
-def _check_words(output: str, cfg: Any) -> str | None:
-    """The first message the user declared for the check that it printed,
-    as the user wrote it (DESIGN_V3 3.3)."""
-    printed = collapse(output)
-    return next((collapse(m) for m in cfg.outcome.messages if collapse(m) in printed), None)
+def _check_words(printed: Event, cfg: Any) -> list[str]:
+    """What the failing check said that the user declared (DESIGN_V3 3.3):
+    the first message of `checks.outcome.messages` it printed, as the user
+    wrote it, and the sentence of each pinned test the runner saw fail
+    (docs/E5.md). The kernel checks each against the declaration again."""
+    output = collapse(str(printed.payload.get("output") or ""))
+    first = next((collapse(m) for m in cfg.outcome.messages if collapse(m) in output), None)
+    reported = [s for s in printed.payload.get("failed") or () if isinstance(s, str)]
+    return [*([first] if first else []), *reported]
 
 
 def _check_record(memory: Memory, session_id: str, outcome: list[Event]) -> list[Event]:
@@ -255,17 +261,19 @@ def _check_record(memory: Memory, session_id: str, outcome: list[Event]) -> list
     if cfg.gate.validation != "attested" or printed is None or printed.payload.get("exit_code") in (0, None):
         return []
     project = memory.session_state(session_id).project
-    words = _check_words(str(printed.payload.get("output") or ""), cfg)
-    if not project or words is None:
+    if not project:
         return []
-    rid = derived_id("r", "check", project, words)
+    known = memory.world().records
     new = []
-    if rid not in memory.world().records:
-        spec = RecordSpec(rid, RecordKind.CONSTRAINT, words, Scope(project=FieldConstraint(frozenset({project}))))
-        new.append(Event.new(Kind.RECORD_PROPOSED, Actor.RUNNER, session_id, spec.to_json()))
-    link = {"record_id": rid, "event_id": printed.id, "polarity": "support", "reason": "the user's check printed it",
-            "statement": {"quote": words}}
-    return [*new, Event.new(Kind.EVIDENCE_LINKED, Actor.RUNNER, session_id, link)]
+    for words in _check_words(printed, cfg):
+        rid = derived_id("r", "check", project, words)
+        if rid not in known:
+            spec = RecordSpec(rid, RecordKind.CONSTRAINT, words, Scope(project=FieldConstraint(frozenset({project}))))
+            new.append(Event.new(Kind.RECORD_PROPOSED, Actor.RUNNER, session_id, spec.to_json()))
+        link = {"record_id": rid, "event_id": printed.id, "polarity": "support", "reason": "the user's check printed it",
+                "statement": {"quote": words}}
+        new.append(Event.new(Kind.EVIDENCE_LINKED, Actor.RUNNER, session_id, link))
+    return new
 
 
 def _rkm_command(memory: Memory, session_id: str, prompt: str) -> Output:

@@ -141,6 +141,40 @@ def cmd_rkm(args) -> int:
     return 0
 
 
+def cmd_tests(args) -> int:
+    """Pin the project's tests as the user's, or show the pin (docs/E5.md)."""
+    import hashlib
+
+    from rka_memory.ledger import state as state_mod
+
+    mem = _memory()
+    project = state_mod.detect(Path(args.cwd).resolve(), mem.cfg).project
+    if not project:
+        print("rka-memory: no project here", file=sys.stderr)
+        return 1
+    if args.action == "pin":
+        if not _has_a_terminal():
+            return 2
+        payload = mem.pin_tests(project, tuple(args.paths), include_agent_written=args.include_agent_written).payload
+        print(f"pinned {len(payload['files'])} files in {project}, {sum(len(t) for t in payload['tests'].values())} tests")
+        for rel in payload["left_out"]:
+            print(f"  left out, an agent session wrote it and you have not changed it: {rel}")
+        for rel in payload["too_large"]:
+            print(f"  left out, too large to keep: {rel}")
+        return 0
+    pin = mem.world().pins.get(project)
+    if pin is None:
+        print(f"no tests pinned in {project}; `rka-memory tests pin` makes them your check")
+        return 0
+    print(f"pinned {pin.ts}: {len(pin.payload['files'])} files, {sum(len(t) for t in pin.payload['tests'].values())} tests")
+    for rel, sha in sorted(pin.payload["files"].items()):
+        path = Path(project) / rel
+        now = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+        if now != sha:
+            print(f"  {'missing' if now is None else 'differs from the pin'}: {rel}")
+    return 0
+
+
 def cmd_review(args) -> int:
     """File claims awaiting the user's verdict (rka_memory/review.py)."""
     from rka_memory import review
@@ -385,6 +419,13 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("rkm", help="a typed amendment or verdict, e.g. `rka-memory rkm update r_x toolchain=pip new text`")
     s.add_argument("words", nargs="+")
     s.set_defaults(fn=cmd_rkm)
+
+    s = sub.add_parser("tests", help="`tests pin`: make the tests you wrote your check; `tests status`: the pin and what differs from it")
+    s.add_argument("action", choices=["pin", "status"])
+    s.add_argument("paths", nargs="*", help="pin only the test files under these project-relative paths (configuration is always pinned)")
+    s.add_argument("--cwd", default=".")
+    s.add_argument("--include-agent-written", action="store_true", help="also pin files an agent session wrote and you have not changed")
+    s.set_defaults(fn=cmd_tests)
 
     s = sub.add_parser("review", help="file claims awaiting your confirm or reject; the agent does not see them")
     s.add_argument("--json", action="store_true", help="print the list as JSON")

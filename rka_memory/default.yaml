@@ -37,6 +37,10 @@ weights:                      # grounding weight per event kind (absent kinds ne
 
 packet:
   budget_tokens: 1200
+  # Under a validated record of a pinned test's failure, also show one note the miner wrote about that
+  # failure, labelled as the memory system's reading. It is the agent's own text reaching the agent
+  # outside a trial, so it is off unless you turn it on (docs/E5.md).
+  gloss: false
   arms: [gated]               # rotated by calendar day; experiments use [gated, none], and `ungated` is the L1-everything baseline
 
 scope:

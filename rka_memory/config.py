@@ -150,6 +150,8 @@ class Config:
     outcome: OutcomeConfig = field(default_factory=OutcomeConfig)
     # Who composes this install's prompts: user, app, or auto (by entry point).
     prompts_author: str = "auto"
+    # Show the miner's reading of a pinned test's failure under its record (docs/E5.md).
+    packet_gloss: bool = False
     notepad: NotepadConfig = field(default_factory=NotepadConfig)
     # Characters of each event's payload a miner prompt line shows (E2b's
     # R1, docs/E2B.md: 2,000 lets the miner read what the agent read).
@@ -355,6 +357,7 @@ def from_dict(raw: dict[str, Any]) -> Config:
         hooks_background=_choice(_yaml_off(raw.get("hooks", {}).get("background", "spawn")), BACKGROUND,
                                  "hooks.background"),
         hooks_guard=_flag(raw.get("hooks", {}).get("guard", True), "hooks.guard"),
+        packet_gloss=_flag(raw["packet"].get("gloss", False), "packet.gloss"),
         prompts_author=_choice(raw.get("prompts", {}).get("author", "auto"), PROMPT_AUTHORS, "prompts.author"),
         skills_dir=Path(raw["skills"]["dir"]).expanduser(),
         skills_export_files=_flag(raw["skills"].get("export_files", True), "skills.export_files"),

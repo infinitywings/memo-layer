@@ -71,6 +71,8 @@ class Kind(StrEnum):
     # Words an application vouches its user wrote, given outside the prompt.
     # Not a turn: a session's prompts are its USER_MSG events.
     USER_SAID = "user_said"
+    # The user named the project's tests as theirs, by content (docs/E5.md).
+    TESTS_PINNED = "tests_pinned"
 
 
 # Which actor may author each kind. The adapter sets the actor, never the
@@ -79,6 +81,7 @@ KIND_ACTORS: dict[Kind, frozenset[Actor]] = {
     Kind.SESSION_START: frozenset({Actor.RUNNER}),
     Kind.USER_MSG: frozenset({Actor.USER, Actor.APP}),
     Kind.USER_SAID: frozenset({Actor.USER}),
+    Kind.TESTS_PINNED: frozenset({Actor.USER}),
     Kind.TOOL_CALL: frozenset({Actor.MODEL}),
     Kind.TOOL_RESULT: frozenset({Actor.TOOL, Actor.ENV}),
     Kind.FILE_WRITE: frozenset({Actor.TOOL}),

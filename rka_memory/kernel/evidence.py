@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 
+from rka_memory import pins
 from rka_memory.config import Config
 from rka_memory.domain import (
     FUZZY_FIELDS,
@@ -135,7 +136,7 @@ def statement(made_by: Event | None, ev: Event, cfg: Config, world: World | None
     said = made_by.payload.get("statement")
     if not isinstance(said, dict) or not isinstance(said.get("quote"), str) or not quoted(text, said["quote"]):
         return None
-    if not user and declared_message(said["quote"], cfg) is None:
+    if not user and declared_message(said["quote"], cfg, world, ev) is None:
         # The check runs the agent's code, which can print anything; only a
         # message the user declared for the check is the user's.
         return None
@@ -146,13 +147,29 @@ def statement(made_by: Event | None, ev: Event, cfg: Config, world: World | None
     return said["quote"], is_rule and standing(text, said["quote"], marker, cfg.gate.standing_phrases)
 
 
-def declared_message(words: str, cfg: Config) -> str | None:
-    """The message, among those the user declared for their outcome check
-    (`checks.outcome.messages`), that `words` are, whole and whitespace
-    aside; None when they are none of them (DESIGN_V3 3.1). Fail-closed: a
-    check with no declared messages attests nothing."""
+def declared_message(words: str, cfg: Config, world: World | None = None, ev: Event | None = None) -> str | None:
+    """The message, among those the user declared for their outcome check,
+    that `words` are, whole and whitespace aside; None when they are none of
+    them (DESIGN_V3 3.1). The user declares a message in
+    `checks.outcome.messages`, or by pinning tests: a pinned test's name and
+    literals, in the sentence the runner reports a failure with (docs/E5.md).
+    The pin is the current one of the project `ev` ran in, so pinning again
+    without a test takes its sentences back. Fail-closed: a check with
+    nothing declared attests nothing."""
     said = collapse(words)
-    return next((collapse(m) for m in cfg.outcome.messages if collapse(m) == said), None)
+    if any(collapse(m) == said for m in cfg.outcome.messages):
+        return said
+    if world is None or ev is None:
+        return None
+    pin = world.pins.get(world.state_of(ev).project or "")
+    return said if pin is not None and said in pinned_sentences(world, pin) else None
+
+
+def pinned_sentences(world: World, pin: Event) -> frozenset[str]:
+    cache = world.__dict__.setdefault("_pin_sentences", {})
+    if pin.id not in cache:
+        cache[pin.id] = pins.sentences(pin.payload)
+    return cache[pin.id]
 
 
 def _strings(value: object) -> list[str]:

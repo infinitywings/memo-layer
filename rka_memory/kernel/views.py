@@ -56,6 +56,7 @@ from rka_memory.domain import (
     integrity,
     testimony,
 )
+from rka_memory import pins
 from rka_memory.kernel.evidence import counted, statement
 from rka_memory.kernel.labels import Labels, valid
 from rka_memory.skills.gate import skill_name
@@ -159,6 +160,8 @@ def text_of(rec: RecordState, world: World, cfg: Config) -> str:
     if stated(rec, world, cfg):
         return f'The user said: "{said}"'
     if check_printed(rec, world, cfg):
+        if said.startswith(pins.PREFIX):
+            return f"{said}. It is one of the tests the user pinned as their own, run on the work earlier sessions left."
         return f'The user\'s own acceptance check, which you are not shown, printed: "{said}"'
     return said
 
@@ -269,6 +272,26 @@ class View:
         }
 
 
+def _gloss(rec: RecordState, world: World, labels: Labels, cfg: Config, state: State, taken: set[str]) -> Line | None:
+    """The earliest hypothesis the miner wrote about the failure of the
+    pinned test `rec` reports: its model-made support cites a run of the
+    user's check that reported that test failed (docs/E5.md). Shown under
+    `rec` as the memory system's reading; its label does not change."""
+    said = collapse(rec.spec.content)
+    if not said.startswith(pins.PREFIX) or not check_printed(rec, world, cfg):
+        return None
+    for other in sorted(world.records.values(), key=lambda r: world.position[r.proposed.id]):
+        if other.id in taken or other.proposed.actor is not Actor.MODEL or labels.rung(other.id) is not Rung.L1:
+            continue
+        if other.spec.claimed_by is not None or not other.scope.covers(state):
+            continue
+        cited = (world.events.get(link.event_id) for link in other.links if link.polarity is Polarity.SUPPORT)
+        if any(ev is not None and integrity(ev) is Integrity.CHECK and said in (ev.payload.get("failed") or ()) for ev in cited):
+            text = f"The memory system's reading of that failure, not the user's words: {flatten(other.spec.content)}"
+            return Line(other.id, text, (rec.id,))
+    return None
+
+
 def superseded(world: World, labels: Labels, cfg: Config, state: State | None = None) -> set[str]:
     """Records a newer version hides from every view. The newer record must be
     deliverable and, given a state, valid in it, so a superseder that falls
@@ -377,6 +400,13 @@ def packet(
         kept.update(r.id for r in group)
         used += cost
     in_order = sorted((r for r in selected if r.id in kept), key=since)
+    glosses = []
+    if cfg.packet_gloss and arm == "gated":
+        for r in in_order:
+            note = _gloss(r, world, labels, cfg, state, hidden | kept | {g.record_id for g in glosses})
+            if note is not None and used + estimate_tokens(note.render()) <= budget:
+                glosses.append(note)
+                used += estimate_tokens(note.render())
     trial = []
     for rid in treated:
         if rid in exclude or rid not in world.records:
@@ -393,7 +423,7 @@ def packet(
         channel,
         sourced=with_sources,
         core=tuple(line(r) for r in in_order if r.id in core_ids),
-        amendments=tuple(line(r) for r in in_order if r.id in amendments),
+        amendments=tuple(line(r) for r in in_order if r.id in amendments) + tuple(glosses),
         tail=tuple(line(r) for r in unvalidated if r.id in kept),
         trial=tuple(trial),
         omitted=tuple(omitted),

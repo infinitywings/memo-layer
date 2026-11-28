@@ -37,7 +37,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path, PurePosixPath
 from typing import Iterable
 
-from rka_memory import anchors
+from rka_memory import anchors, pins
 from rka_memory.config import Config
 from rka_memory.domain import OUTCOME_CHECK, Actor, Event, Kind, State
 from rka_memory.kernel.evidence import _matches
@@ -511,6 +511,76 @@ COPY_PROJECT = (
 )
 
 
+# Puts the user's pinned tests in the copy the check runs in (docs/E5.md): the
+# pinned content over every pinned path, and no test configuration the user
+# did not pin, so a conftest or a plugin the agent added never loads.
+RESTORE_PINS = (
+    "import json, os, shutil, sys\n"
+    "from fnmatch import fnmatch\n"
+    "from pathlib import Path, PurePosixPath\n"
+    "work, store = Path(sys.argv[1]), Path(sys.argv[2])\n"
+    "files, tests, config, skip = (json.loads(a) for a in sys.argv[3:7])\n"
+    "def matches(path, globs):\n"
+    "    pure = PurePosixPath(path)\n"
+    "    for g in globs:\n"
+    "        if g.endswith('/**') and '/' not in g[:-3]:\n"
+    "            if g[:-3] in pure.parts[:-1]:\n"
+    "                return True\n"
+    "        elif pure.match(g.removeprefix('**/')) or fnmatch(pure.name, g):\n"
+    "            return True\n"
+    "    return False\n"
+    "for dirpath, dirnames, filenames in os.walk(work):\n"
+    "    dirnames[:] = [d for d in dirnames if d not in skip]\n"
+    "    for name in filenames:\n"
+    "        rel = (Path(dirpath) / name).relative_to(work).as_posix()\n"
+    "        if rel not in files and not matches(rel, tests) and matches(rel, config):\n"
+    "            os.unlink(Path(dirpath) / name)\n"
+    "for rel, sha in files.items():\n"
+    "    target = work / rel\n"
+    "    target.parent.mkdir(parents=True, exist_ok=True)\n"
+    "    if target.is_symlink() or target.exists():\n"
+    "        target.unlink()\n"
+    "    shutil.copyfile(store / sha, target)\n"
+)
+
+
+def pin_payload(root: Path, cfg: Config, only: Iterable[str] = (), leave_out: Iterable[str] = ()) -> dict:
+    """What a pin of the project at `root` records: every test file and test
+    configuration file by content hash, the content kept in the blob store,
+    and each Python test's name and literals. `only` limits the test files
+    to those under the given project-relative paths; configuration is always
+    pinned whole, since any of it can change what a test does. `leave_out`
+    names project-relative files the user did not write. A file too large
+    to keep is left out and listed."""
+    from rka_memory.ledger import signals
+
+    only = [PurePosixPath(p) for p in only]
+    skipped = set(leave_out)
+    files: dict[str, str] = {}
+    tests: dict[str, dict[str, list[str]]] = {}
+    unkept: list[str] = []
+    for path, found in sorted(snapshot(root, cfg).items()):
+        rel = Path(path).relative_to(root).as_posix()
+        if rel in skipped:
+            continue
+        if found["kind"] == "test" and only and not any(PurePosixPath(rel).is_relative_to(p) for p in only):
+            continue
+        data = Path(path).read_bytes()
+        if len(data) > MAX_BYTES:
+            unkept.append(rel)
+            continue
+        files[rel] = signals._keep(data, cfg)
+        if found["kind"] == "test" and rel.endswith(".py"):
+            tests[rel] = pins.tests_in(data.decode("utf-8", errors="replace"))
+    return {"project": str(root), "files": files, "tests": tests, "left_out": sorted(skipped), "too_large": unkept}
+
+
+def pinned_command(pin: dict) -> list[str]:
+    """The check a pin implies when the user configured none: pytest over the
+    pinned test files, with a short summary line for each failure."""
+    return ["{python}", "-m", "pytest", "-q", "-rfE", "--color=no", "-p", "no:cacheprovider", *sorted(pin.get("tests") or {})]
+
+
 def _hand_to(run: Path, user: str) -> None:
     pw = pwd.getpwnam(user)
     for dirpath, dirnames, filenames in os.walk(run):
@@ -582,19 +652,28 @@ def isolation_event(
     return Event.new(Kind.CHECK, Actor.RUNNER, session_id, payload, state_hash=state.hash(), id=event_id)
 
 
-def outcome_events(root: Path, cfg: Config, session_id: str, state: State, event_id: str | None = None) -> list[Event]:
+def outcome_events(
+    root: Path, cfg: Config, session_id: str, state: State, event_id: str | None = None, pin: dict | None = None
+) -> list[Event]:
     """The user's outcome check of the session's work (DESIGN_V2 5.3): their
     command (cfg.outcome, `{python}` standing for the isolation interpreter)
     runs at session end in a copy of the project, through the isolation
     re-run's confinement and in a fresh directory handed to its user, within
-    the outcome budget. It passes when it exits 0. The verdict is a runner
+    the outcome budget. With a `pin` (docs/E5.md) the copy first gets the
+    user's pinned tests and test configuration back, the command defaults to
+    pytest over the pinned tests, and each pinned test the output reports
+    failed is added to the output as the sentence that may attest a record.
+    It passes when it exits 0. The verdict is a runner
     check; what the command printed is an observation of the environment the
     miner may cite. Without an interpreter and a confinement command nothing
     runs and the check fails; any error of the runner fails it too."""
     iso, out = cfg.isolation, cfg.outcome
     payload: dict = {"check": "outcome", "passed": False}
     observed: dict | None = None
-    if not (iso.python and iso.confine and out.command):
+    command = out.command or (pinned_command(pin) if pin and pin.get("tests") else None)
+    if pin:
+        payload["pin"] = True
+    if not (iso.python and iso.confine and command):
         payload["error"] = "not configured"
     else:
         error = None
@@ -604,15 +683,32 @@ def outcome_events(root: Path, cfg: Config, session_id: str, state: State, event
         try:
             work = run / "project"
             (run / "tmp").mkdir()
+            if pin:
+                # Out of the blob store before the directory changes hands; a
+                # missing blob raises, and the check fails closed.
+                (run / "pins").mkdir()
+                for sha in set(pin["files"].values()):
+                    shutil.copyfile(cfg.ledger_dir / "blobs" / sha, run / "pins" / sha)
             if iso.user:
                 _hand_to(run, iso.user)
             runner = _Runner(replace(iso, budget_seconds=out.budget_seconds), run)
             code, _ = runner.run([iso.python, "-I", "-c", COPY_PROJECT, str(root), str(work), json.dumps(sorted(SKIP_DIRS))], run)
+            if code == 0 and pin:
+                code, _ = runner.run(
+                    [iso.python, "-I", "-c", RESTORE_PINS, str(work), str(run / "pins"), json.dumps(pin["files"]),
+                     json.dumps(cfg.check_test_globs), json.dumps(cfg.check_config_globs), json.dumps(sorted(SKIP_DIRS))],
+                    run,
+                )
             if code != 0:
                 error = "ran out of time copying the project" if code is None else f"copying the project exited with {code}"
             else:
-                code, printed = runner.run([a.replace("{python}", iso.python) for a in out.command], work, stderr=True)
-                observed = {"tool": OUTCOME_CHECK, "exit_code": code, "output": printed[-cfg.payload_max_chars :]}
+                code, printed = runner.run([a.replace("{python}", iso.python) for a in command], work, stderr=True)
+                said = pins.failed(printed, pin) if pin and code not in (0, None) else []
+                tail = "".join(f"\n{s}" for s in said)
+                observed = {"tool": OUTCOME_CHECK, "exit_code": code,
+                            "output": printed[-max(cfg.payload_max_chars - len(tail), 0) :] + tail}
+                if said:
+                    observed["failed"] = said
                 if code is None:
                     error = f"ran out of time ({out.budget_seconds:g}s)"
                 elif code != 0:
