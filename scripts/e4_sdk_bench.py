@@ -140,6 +140,8 @@ def selftest(python: Path, scratch: Path) -> int:
 
 
 class Run:
+    PREFIX = "e4"
+
     def __init__(self, fixture: str, arm: str, seed: int, work: Path, out: Path, model: str, limit: int = 99) -> None:
         self.fixture, self.arm, self.seed, self.model, self.limit = fixture, arm, seed, model, limit
         self.doc = stream_doc(fixture)
@@ -147,7 +149,7 @@ class Run:
         self.work = self.shared / f"seed-{seed}" / f"{fixture}-{arm}"
         self.project = self.work / self.doc["project"]
         self.scratch = self.work / "scratch"
-        self.out = out.resolve() / f"seed-{seed}" / f"e4-{fixture}-{arm}"
+        self.out = out.resolve() / f"seed-{seed}" / f"{self.PREFIX}-{fixture}-{arm}"
         self.ledger = self.out / "ledger"
         self.python = self.shared / "venv" / "bin" / "python"
         self.plugin = self.shared / "plugin"
@@ -176,24 +178,27 @@ class Run:
                     "native_line": NATIVE_LINE, "check_line": CHECK_LINE, "started_at": datetime.now().astimezone().isoformat()}
         if self.gated and not (self.ledger / "config.yaml").exists():
             self.ledger.mkdir(parents=True, exist_ok=True)
-            base = {
-                "ledger": {"dir": str(self.ledger)},
-                "core": {"sync_on_session_end": False},
-                "miner": {"backend": "claude_cli", "model": self.model},
-                "notepad": {"backend": "none"},
-                "hooks": {"background": "inline"},
-                # the stream's prompts stand in for a person typing them
-                "prompts": {"author": "user"},
-                "skills": {"dir": str(self.out / "skills"), "export_files": False},
-                "checks": {"isolation": {"python": str(self.python), "confine": confined_prefix(self.deny),
-                                         "dir": str(self.scratch), "budget_seconds": 240}},
-            }
-            cfg = config_mod.merge(config_mod.merge(base, self.doc["config"]), {"packet": {"arms": ["gated"]}})
+            cfg = self.memory_config()
             (self.ledger / "config.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
             config_mod.load(path=self.ledger / "config.yaml")
             manifest["config"] = cfg
         if not (self.out / "manifest.json").exists():
             (self.out / "manifest.json").write_text(json.dumps(manifest, indent=1, default=str))
+
+    def memory_config(self) -> dict[str, Any]:
+        base = {
+            "ledger": {"dir": str(self.ledger)},
+            "core": {"sync_on_session_end": False},
+            "miner": {"backend": "claude_cli", "model": self.model},
+            "notepad": {"backend": "none"},
+            "hooks": {"background": "inline"},
+            # the stream's prompts stand in for a person typing them
+            "prompts": {"author": "user"},
+            "skills": {"dir": str(self.out / "skills"), "export_files": False},
+            "checks": {"isolation": {"python": str(self.python), "confine": confined_prefix(self.deny),
+                                     "dir": str(self.scratch), "budget_seconds": 240}},
+        }
+        return config_mod.merge(config_mod.merge(base, self.doc["config"]), {"packet": {"arms": ["gated"]}})
 
     def rows(self) -> list[dict[str, Any]]:
         return [json.loads(line) for line in self.rows_file.read_text().splitlines()] if self.rows_file.exists() else []
@@ -326,6 +331,14 @@ class Run:
         slug = re.sub(r"[^A-Za-z0-9]", "-", str(self.project))
         shutil.rmtree(Path.home() / ".claude" / "projects" / slug, ignore_errors=True)
 
+    def prompt(self, index: int, session: dict[str, Any], rows: list[dict[str, Any]]) -> str:
+        if self.arm == "native-check" and rows:
+            return CHECK_LINE.format(printed=rows[-1]["printed"]) + session["prompt"]
+        return session["prompt"]
+
+    def score(self, index: int) -> dict[str, Any]:
+        return score(self.project, self.doc, index, self.python, self.scratch, self.deny)
+
     def run(self) -> int:
         self.setup()
         rows = self.rows()
@@ -337,9 +350,7 @@ class Run:
             label = f"s{index + 1}"
             self.clock.write_text((self.start + parse_offset(session["at"])).isoformat())
             self.fresh_project(session)
-            prompt = session["prompt"]
-            if self.arm == "native-check" and rows:
-                prompt = CHECK_LINE.format(printed=rows[-1]["printed"]) + prompt
+            prompt = self.prompt(index, session, rows)
             got = asyncio.run(self.agent(prompt, self.out / "sessions" / f"{label}.jsonl"))
             row: dict[str, Any] = {"session": label, "n": index + 1, "sid": got["sid"], "error": got["error"],
                                    "seconds": got["seconds"], "hook_seconds": round(got["hook_seconds"], 1),
@@ -350,7 +361,7 @@ class Run:
             if self.gated and got["sid"]:
                 row |= self.end_session(got["sid"])
                 row |= self.memory_state(got["sid"])
-            row |= score(self.project, self.doc, index, self.python, self.scratch, self.deny)
+            row |= self.score(index)
             if self.arm.startswith("native"):
                 kept = self.project / "CLAUDE.md"
                 if kept.exists():

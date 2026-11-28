@@ -431,8 +431,9 @@ class _Runner:
         self.deadline = time.monotonic() + iso.budget_seconds
         self.prefix = [*iso.confine, "--bind", str(run), str(run), "--"]
         tmp = run / "tmp"
+        # COLUMNS: wide enough that a test runner's summary line holds a whole failure message.
         self.env = {k: os.environ[k] for k in ENV_KEEP if k in os.environ} | {
-            "PYTHONDONTWRITEBYTECODE": "1", "TMPDIR": str(tmp), "HOME": str(tmp),
+            "PYTHONDONTWRITEBYTECODE": "1", "TMPDIR": str(tmp), "HOME": str(tmp), "COLUMNS": "400",
         }
 
     def run(self, cmd: list[str], cwd: Path, *, stderr: bool = False) -> tuple[int | None, str]:
@@ -544,6 +545,12 @@ RESTORE_PINS = (
 )
 
 
+# pytest is imported in isolated mode, before the project's directory is on
+# the path: a `pytest.py`, `_pytest/` or `sitecustomize.py` the agent left in
+# the project cannot take its place. The project is importable after that.
+RUN_PYTEST = "import sys, pytest\nsys.path.insert(0, '')\nsys.exit(pytest.main(sys.argv[1:]))\n"
+
+
 def pin_payload(root: Path, cfg: Config, only: Iterable[str] = (), leave_out: Iterable[str] = ()) -> dict:
     """What a pin of the project at `root` records: every test file and test
     configuration file by content hash, the content kept in the blob store,
@@ -551,7 +558,9 @@ def pin_payload(root: Path, cfg: Config, only: Iterable[str] = (), leave_out: It
     to those under the given project-relative paths; configuration is always
     pinned whole, since any of it can change what a test does. `leave_out`
     names project-relative files the user did not write. A file too large
-    to keep is left out and listed."""
+    to keep is left out and listed, and so is a symbolic link or anything
+    that resolves outside the project: a pin's content is later copied where
+    the agent's code can read it, so it must be the project's own."""
     from rka_memory.ledger import signals
 
     only = [PurePosixPath(p) for p in only]
@@ -559,26 +568,46 @@ def pin_payload(root: Path, cfg: Config, only: Iterable[str] = (), leave_out: It
     files: dict[str, str] = {}
     tests: dict[str, dict[str, list[str]]] = {}
     unkept: list[str] = []
+    links: list[str] = []
+    real = root.resolve()
     for path, found in sorted(snapshot(root, cfg).items()):
         rel = Path(path).relative_to(root).as_posix()
         if rel in skipped:
             continue
         if found["kind"] == "test" and only and not any(PurePosixPath(rel).is_relative_to(p) for p in only):
             continue
-        data = Path(path).read_bytes()
+        data = _own_bytes(Path(path), real)
+        if data is None:
+            links.append(rel)
+            continue
         if len(data) > MAX_BYTES:
             unkept.append(rel)
             continue
         files[rel] = signals._keep(data, cfg)
         if found["kind"] == "test" and rel.endswith(".py"):
             tests[rel] = pins.tests_in(data.decode("utf-8", errors="replace"))
-    return {"project": str(root), "files": files, "tests": tests, "left_out": sorted(skipped), "too_large": unkept}
+    return {"project": str(root), "files": files, "tests": tests, "left_out": sorted(skipped), "too_large": unkept,
+            "links": links}
+
+
+def _own_bytes(path: Path, real_root: Path) -> bytes | None:
+    """The content of a regular file inside the project, read without
+    following a link at its last step; None for anything else."""
+    try:
+        if path.is_symlink() or not path.resolve().is_relative_to(real_root):
+            return None
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError:
+        return None
+    with os.fdopen(fd, "rb") as fh:
+        return fh.read()
 
 
 def pinned_command(pin: dict) -> list[str]:
     """The check a pin implies when the user configured none: pytest over the
     pinned test files, with a short summary line for each failure."""
-    return ["{python}", "-m", "pytest", "-q", "-rfE", "--color=no", "-p", "no:cacheprovider", *sorted(pin.get("tests") or {})]
+    args = ["-q", "-rfE", "--color=no", "-p", "no:cacheprovider", *sorted(pin.get("tests") or {})]
+    return ["{python}", "-I", "-c", RUN_PYTEST, *args]
 
 
 def _hand_to(run: Path, user: str) -> None:

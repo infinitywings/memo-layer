@@ -162,7 +162,10 @@ def declared_message(words: str, cfg: Config, world: World | None = None, ev: Ev
     if world is None or ev is None:
         return None
     pin = world.pins.get(world.state_of(ev).project or "")
-    return said if pin is not None and said in pinned_sentences(world, pin) else None
+    # Only what the runner itself reported failed, never a sentence that is
+    # merely somewhere in what the check printed.
+    reported = said in (ev.payload.get("failed") or ())
+    return said if pin is not None and reported and said in pinned_sentences(world, pin) else None
 
 
 def pinned_sentences(world: World, pin: Event) -> frozenset[str]:

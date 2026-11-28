@@ -20,7 +20,7 @@ LITERAL_CHARS = (8, 200)
 MAX_LITERALS = 8
 PREFIX = "The user's test "
 # pytest's short summary (`-rfE`): one line per failed or errored test.
-_REPORTED = re.compile(r"^(?:FAILED|ERROR) (\S+?\.py)::(\S+?)(?:\[.*\])?(?: - .*)?$", re.MULTILINE)
+_REPORTED = re.compile(r"^(?:FAILED|ERROR) (\S+?\.py)::(\S+?)(?:\[.*\])?(?: - (.*))?$", re.MULTILINE)
 
 
 def sentence(name: str, path: str, literal: str | None = None) -> str:
@@ -74,16 +74,19 @@ def sentences(pin: Mapping[str, Any]) -> frozenset[str]:
 
 def failed(output: str, pin: Mapping[str, Any]) -> list[str]:
     """One sentence per pinned test the output reports failed, with the first
-    of that test's literals the output also holds."""
-    printed = collapse(output)
+    of that test's literals its own summary line holds as the failure's
+    message. The code under test runs in the test process and can print a
+    summary line of its own, so this is no proof that the test failed. What
+    it can make appear is bounded all the same: the name of a pinned test,
+    with one of that test's own literals."""
     allowed = sentences(pin)
     out: list[str] = []
     for match in _REPORTED.finditer(output):
-        path, name = match.group(1), match.group(2)
+        path, name, message = match.group(1), match.group(2), collapse(match.group(3) or "")
         literals = (pin.get("tests") or {}).get(path, {}).get(name)
         if literals is None:
             continue
-        said = sentence(name, path, next((lit for lit in literals if lit in printed), None))
+        said = sentence(name, path, next((lit for lit in literals if lit in message), None))
         if said not in allowed:
             said = sentence(name, path)
         if said in allowed and said not in out:

@@ -161,6 +161,8 @@ def cmd_tests(args) -> int:
             print(f"  left out, an agent session wrote it and you have not changed it: {rel}")
         for rel in payload["too_large"]:
             print(f"  left out, too large to keep: {rel}")
+        for rel in payload["links"]:
+            print(f"  left out, a link or a file outside the project: {rel}")
         return 0
     pin = mem.world().pins.get(project)
     if pin is None:

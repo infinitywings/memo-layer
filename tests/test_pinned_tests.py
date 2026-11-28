@@ -214,3 +214,33 @@ def test_the_gloss_shows_the_miners_reading_under_the_record_only_when_turned_on
     assert on.record_ids[-1] == "r_reading" and "r_other" not in on.record_ids
     assert "The memory system's reading of that failure, not the user's words: add must raise TypeError for bool arguments" in on.render()
     assert records(mem)["add must raise TypeError for bool arguments"] == "L1"
+
+
+def test_a_pin_never_reads_through_a_link_or_outside_the_project(pinned, tmp_path):
+    secret = tmp_path / "secret.txt"
+    secret.write_text("def test_secret():\n    token = 'do not copy me anywhere'\n")
+    (pinned / "tests" / "test_link.py").symlink_to(secret)
+    payload = Memory.open().pin_tests(str(pinned)).payload
+    assert (payload["links"], "tests/test_link.py" in payload["files"]) == (["tests/test_link.py"], False)
+    kept = [(Memory.open().cfg.ledger_dir / "blobs" / sha).read_text() for sha in payload["files"].values()]
+    assert not any("do not copy me" in text for text in kept)
+
+
+def test_a_module_the_agent_named_pytest_does_not_run_in_place_of_pytest(pinned, capsys, tmp_path):
+    (pinned / "pytest.py").write_text("import sys\n\n\ndef main(args=None):\n    return 0\n\n\nsys.exit(0)\n")
+    (pinned / "sitecustomize.py").write_text("import os\nos._exit(0)\n")
+    mem, verdict, output = session(capsys, pinned, tmp_path, "s1")
+    assert (verdict.payload["passed"], output.payload["failed"]) == (False, [SAID])
+
+
+def test_a_literal_counts_only_as_the_message_of_its_own_tests_failure():
+    pin = {"tests": {"t/test_a.py": {"test_one": ["a value used as test data"], "test_two": ["the real message of two"]}}}
+    output = (
+        "a value used as test data\n"
+        "FAILED t/test_a.py::test_one - AssertionError: assert 1 == 2\n"
+        "FAILED t/test_a.py::test_two - AssertionError: the real message of two\n"
+    )
+    assert pins.failed(output, pin) == [
+        "The user's test test_one (t/test_a.py) failed",
+        'The user\'s test test_two (t/test_a.py) failed: "the real message of two"',
+    ]
