@@ -14,6 +14,7 @@ from importlib import metadata
 from pathlib import Path
 
 from rka_memory.config import Config
+from rka_memory.domain import Actor, Kind
 from rka_memory.service import Memory
 
 _ERROR_HEAD = re.compile(r"^--- (\S+) (\S+)$")
@@ -62,6 +63,8 @@ def report(memory: Memory, now: datetime | None = None) -> list[str]:
     for rec in world.records.values():
         key = rec.rung.value if rec.rung else "-"
         rungs[key] = rungs.get(key, 0) + 1
+    prompts = [e.actor for e in world.events.values() if e.kind is Kind.USER_MSG]
+    typed, composed = prompts.count(Actor.USER), prompts.count(Actor.APP)
     lines = [
         f"rka-memory {version}",
         f"ledger: {cfg.ledger_dir} ({'present' if (cfg.ledger_dir / 'ledger.jsonl').is_file() else 'no ledger yet'})",
@@ -72,6 +75,7 @@ def report(memory: Memory, now: datetime | None = None) -> list[str]:
         f"miner: {_miner(cfg)}",
         f"hook errors: {count}" + (f"; latest {when} in {event} ({kind or 'unknown type'})" if count else ""),
         f"guard: {'on' if cfg.hooks_guard else 'off'}",
+        f"prompts: author {cfg.prompts_author}; logged {typed} typed by the user, {composed} composed by an application",
         f"skills: {cfg.skills_dir if cfg.skills_export_files else 'not exported'}"
         + (f" and {cfg.skills_codex_dir}" if cfg.skills_export_files and cfg.skills_codex_dir else ""),
         f"RKA Core sync: {'project ' + cfg.core_project_id if cfg.core_project_id else 'not configured'}",

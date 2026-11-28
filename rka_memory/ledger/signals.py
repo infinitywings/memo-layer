@@ -233,7 +233,7 @@ def detect_repeat(world: World, prompt_event: Event, cfg: Config) -> Event | Non
     if not _tokens(text):
         return None
     earlier = [
-        [ev for ev in s.events if ev.kind is Kind.USER_MSG]
+        [ev for ev in s.events if ev.kind is Kind.USER_MSG and ev.actor is Actor.USER]
         for s in world.sessions.values()
         if s.id != prompt_event.session_id
     ]

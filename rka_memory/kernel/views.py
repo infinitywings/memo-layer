@@ -54,6 +54,7 @@ from rka_memory.domain import (
     State,
     collapse,
     integrity,
+    testimony,
 )
 from rka_memory.kernel.evidence import counted, statement
 from rka_memory.kernel.labels import Labels, valid
@@ -179,8 +180,10 @@ def source_clause(rec: RecordState, world: World, cfg: Config, tested: bool = Fa
         if ev.actor is Actor.ENV and ev.payload.get("tool") == OUTCOME_CHECK:
             printed = flatten(str(ev.payload.get("output") or ""))
             return f'(Source: the user\'s own acceptance check, which you are not shown, printed: "{printed}")'
-    if any(ev.kind is Kind.USER_MSG for ev in support):
+    if any(testimony(ev) for ev in support):
         return "(Source: the memory system's reading of a user message, not the user's own words.)"
+    if any(ev.kind is Kind.USER_MSG for ev in support):
+        return "(Source: the memory system's reading of a prompt an application composed, not the user's words.)"
     return "(Source: the memory system's inference from tool output; not the user's words, not confirmed by a user check.)"
 
 

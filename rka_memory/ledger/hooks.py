@@ -278,14 +278,18 @@ def _rkm_command(memory: Memory, session_id: str, prompt: str) -> Output:
 def on_user_prompt_submit(memory: Memory, payload: Mapping[str, Any]) -> Output:
     sid = adapter.session_id(payload)
     prompt = adapter.prompt_text(payload)
-    if signals.RKM_COMMAND.match(prompt):
+    author = adapter.prompt_author(memory.cfg, os.environ)
+    # Only a person's prompt is a verdict or a repeat. A program's prompt may
+    # be someone else's text, and a scheduled one comes again every run.
+    typed = author is Actor.USER
+    if typed and signals.RKM_COMMAND.match(prompt):
         return _rkm_command(memory, sid, prompt)
     world = memory.world()
     session = world.session(sid)
     first = not any(ev.kind is Kind.USER_MSG for ev in session.events)
-    msg = adapter.user_msg_event(payload, memory.cfg, session.state.hash())
+    msg = adapter.user_msg_event(payload, memory.cfg, session.state.hash(), author)
     new = [msg]
-    repeat = signals.detect_repeat(world, msg, memory.cfg)
+    repeat = signals.detect_repeat(world, msg, memory.cfg) if typed else None
     if repeat is not None:
         new.append(repeat)
     if first:

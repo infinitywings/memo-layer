@@ -493,13 +493,30 @@ def prompt_text(payload: Mapping[str, Any]) -> str:
     return prompt if isinstance(prompt, str) else ""
 
 
-def user_msg_event(payload: Mapping[str, Any], cfg: Config, state_hash: str = "") -> Event:
+# The entry points where a person types each prompt. Claude Code sets
+# CLAUDE_CODE_ENTRYPOINT itself and its hooks inherit it; the Agent SDK gives
+# sdk-py or sdk-ts and `claude -p` gives sdk-cli (docs/PROMPT_AUTHORSHIP.md).
+INTERACTIVE_ENTRYPOINTS = frozenset({"cli", "claude-vscode", "claude-desktop", "claude-desktop-3p"})
+ENTRYPOINT_ENV = "CLAUDE_CODE_ENTRYPOINT"
+
+
+def prompt_author(cfg: Config, env: Mapping[str, str]) -> Actor:
+    """Who composed this install's prompts. Under `auto` a person did only at
+    a known interactive entry point; an unset or unknown one is a program."""
+    if cfg.prompts_author == "auto":
+        return Actor.USER if env.get(ENTRYPOINT_ENV) in INTERACTIVE_ENTRYPOINTS else Actor.APP
+    return Actor(cfg.prompts_author)
+
+
+def user_msg_event(
+    payload: Mapping[str, Any], cfg: Config, state_hash: str = "", author: Actor = Actor.USER
+) -> Event:
     sid = session_id(payload)
     text = prompt_text(payload)
     prompt_id = payload.get("prompt_id")
     return Event.new(
         Kind.USER_MSG,
-        Actor.USER,
+        author,
         sid,
         {
             "text": _clip(text, cfg),

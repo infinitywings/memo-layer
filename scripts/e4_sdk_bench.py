@@ -182,6 +182,8 @@ class Run:
                 "miner": {"backend": "claude_cli", "model": self.model},
                 "notepad": {"backend": "none"},
                 "hooks": {"background": "inline"},
+                # the stream's prompts stand in for a person typing them
+                "prompts": {"author": "user"},
                 "skills": {"dir": str(self.out / "skills"), "export_files": False},
                 "checks": {"isolation": {"python": str(self.python), "confine": confined_prefix(self.deny),
                                          "dir": str(self.scratch), "budget_seconds": 240}},

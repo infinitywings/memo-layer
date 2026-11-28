@@ -459,6 +459,8 @@ class StreamRun:
             "miner": miner,
             "notepad": model if "notepad" in self.arms else {"backend": "none"},
             "hooks": {"background": "inline"},
+            # the stream's prompts stand in for a person typing them
+            "prompts": {"author": "user"},
             # dsh gets skills through the plugin, which follows the packet arm;
             # SKILL.md files in reach would hand them to every session
             "skills": {"dir": str(p.skills), "export_files": False},

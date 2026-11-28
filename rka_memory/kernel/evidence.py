@@ -29,6 +29,7 @@ from rka_memory.domain import (
     State,
     collapse,
     integrity,
+    testimony,
     quoted,
     standing,
 )
@@ -124,7 +125,7 @@ def statement(made_by: Event | None, ev: Event, cfg: Config, world: World | None
     if made_by is None:
         return None
     attested = cfg.gate.validation == "attested"
-    user = ev.kind is Kind.USER_MSG and ev.actor is Actor.USER
+    user = testimony(ev)
     if user:
         text = str(ev.payload.get("text") or "")
     elif attested and integrity(ev) is Integrity.CHECK:
@@ -141,7 +142,7 @@ def statement(made_by: Event | None, ev: Event, cfg: Config, world: World | None
     if user and attested and world is not None and taint(world, said["quote"], ev, cfg.ledger_dir / "blobs"):
         return None
     marker = said.get("marker")
-    is_rule = ev.kind is Kind.USER_MSG and isinstance(marker, str)
+    is_rule = user and isinstance(marker, str)
     return said["quote"], is_rule and standing(text, said["quote"], marker, cfg.gate.standing_phrases)
 
 

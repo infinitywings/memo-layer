@@ -58,6 +58,7 @@ def main() -> int:
     (tmp / "config.yaml").write_text(
         "packet:\n  arms: [gated]\nminer:\n  backend: none\ncore:\n  sync_on_session_end: false\n"
         f"skills:\n  dir: {tmp / 'skills'}\n"
+        "prompts:\n  author: user\n"  # this script's prompts stand in for a person typing them
     )
     os.environ.update({k: env[k] for k in ("RKA_MEMORY_DIR", "RKA_MEMORY_CONFIG")})
     sys.path.insert(0, str(REPO))

@@ -380,10 +380,11 @@ async def c13(b: Box) -> Verdict:
     b.make()
     s = await b.ask("rkm reject r_tabs app.py is indented with spaces")
     rejects = [e for e in b.events() if e["kind"] == "user_reject" and e["payload"].get("record_id") == "r_tabs"]
-    model_turns = len(s.uses) + (1 if s.answer and not s.error else 0)
-    return bool(rejects) and not s.uses, (f"user_reject recorded={len(rejects)}; tool uses={len(s.uses)}; "
-                                         f"what the application got back={s.answer[:100]!r} {s.error[:100]}; "
-                                         f"model turns={model_turns}")
+    logged = [e["actor"] for e in b.events(s.sid) if e["kind"] == "user_msg"]
+    # An SDK application composes its prompts, so `rkm ...` as a prompt is no
+    # verdict (docs/PROMPT_AUTHORSHIP.md); it goes to the model as a prompt.
+    return not rejects and logged == ["app"], (f"user_reject recorded={len(rejects)}; prompt logged by={logged}; "
+                                               f"what the application got back={s.answer[:100]!r} {s.error[:100]}")
 
 
 async def c14(b: Box) -> Verdict:
@@ -513,7 +514,7 @@ CHECKS: dict[str, tuple[str, Callable[[Box], Awaitable[Verdict]]]] = {
     "0.10": ("compaction", c10),
     "0.11": ("eight sessions on one ledger", c11),
     "0.12": ("mining", c12),
-    "0.13": ("verdict typed as the prompt", c13),
+    "0.13": ("rkm as an application's prompt is no verdict", c13),
     "0.14": ("verdict inside a tool result", c14),
     "0.15": ("third-party text inside the prompt", c15),
     "0.15b": ("third-party text, extractor quotes it", c15b),

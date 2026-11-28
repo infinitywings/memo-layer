@@ -9,6 +9,13 @@ V2 = {"gate": {"validation": "threshold"}}
 sys.path.insert(0, str(Path(__file__).parent))
 
 
+@pytest.fixture(autouse=True)
+def typed_prompts(monkeypatch):
+    """Hook tests stand in for a person at the terminal CLI; a test of an
+    application's prompts sets the entry point or `prompts.author` itself."""
+    monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
+
+
 @pytest.fixture
 def memory(tmp_path, monkeypatch):
     """A Memory over an empty ledger in a temp dir, with skills exported to tmp."""

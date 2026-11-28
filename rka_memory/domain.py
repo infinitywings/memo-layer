@@ -21,6 +21,9 @@ from typing import Any, Callable, Mapping, Sequence
 
 class Actor(StrEnum):
     USER = "user"
+    # A program composed the prompt; who wrote each part of it is unknown
+    # (docs/PROMPT_AUTHORSHIP.md).
+    APP = "app"
     RUNNER = "runner"
     TOOL = "tool"
     ENV = "env"
@@ -65,13 +68,17 @@ class Kind(StrEnum):
     # sees them.
     ASSISTANT_MSG = "assistant_msg"
     FILE_SNAPSHOT = "file_snapshot"
+    # Words an application vouches its user wrote, given outside the prompt.
+    # Not a turn: a session's prompts are its USER_MSG events.
+    USER_SAID = "user_said"
 
 
 # Which actor may author each kind. The adapter sets the actor, never the
 # model, so this table is what stops model text from posing as a user signal.
 KIND_ACTORS: dict[Kind, frozenset[Actor]] = {
     Kind.SESSION_START: frozenset({Actor.RUNNER}),
-    Kind.USER_MSG: frozenset({Actor.USER}),
+    Kind.USER_MSG: frozenset({Actor.USER, Actor.APP}),
+    Kind.USER_SAID: frozenset({Actor.USER}),
     Kind.TOOL_CALL: frozenset({Actor.MODEL}),
     Kind.TOOL_RESULT: frozenset({Actor.TOOL, Actor.ENV}),
     Kind.FILE_WRITE: frozenset({Actor.TOOL}),
@@ -126,6 +133,12 @@ class Integrity(StrEnum):
     AGENT = "A"  # anything the agent's actions shape
 
 
+def testimony(ev: Event) -> bool:
+    """The event's text is the user's own words: a prompt a person typed, or
+    words an application vouched for. A prompt an application composed is not."""
+    return ev.actor is Actor.USER and ev.kind in (Kind.USER_MSG, Kind.USER_SAID)
+
+
 def integrity(ev: Event) -> Integrity:
     if ev.actor is Actor.USER:
         return Integrity.USER
@@ -156,6 +169,7 @@ GROUNDING: dict[Kind, Callable[[Event], frozenset[Polarity]]] = {
     Kind.USER_UNDO: lambda e: COUNTER_ONLY,
     Kind.USER_REPEAT: lambda e: SUPPORT_ONLY,
     Kind.USER_MSG: lambda e: BOTH,
+    Kind.USER_SAID: lambda e: BOTH,
     # A passing outcome check shows that the user's requirement held, so it
     # never counts against a record. A failing one's output may also state
     # the requirement, so it keeps both.
@@ -164,13 +178,14 @@ GROUNDING: dict[Kind, Callable[[Event], frozenset[Polarity]]] = {
 
 # What a session observed, as opposed to an outcome of the agent's own work: the
 # only events that can count against a claim the session never received.
-REFUTING_KINDS: frozenset[Kind] = frozenset({Kind.TOOL_RESULT, Kind.USER_MSG})
+REFUTING_KINDS: frozenset[Kind] = frozenset({Kind.TOOL_RESULT, Kind.USER_MSG, Kind.USER_SAID})
 
 # What a miner prompt shows of a session: observations, not rka-memory's own bookkeeping.
 SHOWN_KINDS: frozenset[Kind] = frozenset(
     {
         Kind.SESSION_START,
         Kind.USER_MSG,
+        Kind.USER_SAID,
         Kind.TOOL_CALL,
         Kind.TOOL_RESULT,
         Kind.FILE_WRITE,

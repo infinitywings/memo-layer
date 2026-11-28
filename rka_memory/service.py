@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import time
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -175,6 +176,19 @@ class Memory:
         if not confirm:
             payload["reason"] = reason
         ev = Event.new(kind, Actor.USER, session_id, payload)
+        self.append(ev)
+        return ev
+
+    def said(self, session_id: str, text: str) -> Event:
+        """Record words the user wrote, for an application that composes its
+        prompts. Call only from the application's own code, with text its
+        user typed; never with text from a ticket, a page or a model. Call it
+        before the session ends, since mining reads the session once."""
+        if not text.strip():
+            raise ValueError("no words to record")
+        clipped = text[: self.cfg.payload_max_chars]
+        payload = {"text": clipped, "sha": hashlib.sha256(text.encode()).hexdigest()}
+        ev = Event.new(Kind.USER_SAID, Actor.USER, session_id, payload)
         self.append(ev)
         return ev
 

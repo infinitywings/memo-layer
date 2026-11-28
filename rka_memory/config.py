@@ -148,6 +148,8 @@ class Config:
     check_config_globs: tuple[str, ...] = ()
     isolation: IsolationConfig = field(default_factory=IsolationConfig)
     outcome: OutcomeConfig = field(default_factory=OutcomeConfig)
+    # Who composes this install's prompts: user, app, or auto (by entry point).
+    prompts_author: str = "auto"
     notepad: NotepadConfig = field(default_factory=NotepadConfig)
     # Characters of each event's payload a miner prompt line shows (E2b's
     # R1, docs/E2B.md: 2,000 lets the miner read what the agent read).
@@ -189,6 +191,7 @@ def merge(base: dict[str, Any], over: dict[str, Any]) -> dict[str, Any]:
 # notes a model keeps instead (E2's baseline, docs/E2.md Section 3).
 ARMS = frozenset({"gated", "none", "notepad", "sourced", "stated", "ungated"})
 BACKGROUND = frozenset({"spawn", "inline", "off"})
+PROMPT_AUTHORS = frozenset({"auto", "user", "app"})
 
 
 def _choice(value: Any, allowed: frozenset[str], key: str) -> str:
@@ -352,6 +355,7 @@ def from_dict(raw: dict[str, Any]) -> Config:
         hooks_background=_choice(_yaml_off(raw.get("hooks", {}).get("background", "spawn")), BACKGROUND,
                                  "hooks.background"),
         hooks_guard=_flag(raw.get("hooks", {}).get("guard", True), "hooks.guard"),
+        prompts_author=_choice(raw.get("prompts", {}).get("author", "auto"), PROMPT_AUTHORS, "prompts.author"),
         skills_dir=Path(raw["skills"]["dir"]).expanduser(),
         skills_export_files=_flag(raw["skills"].get("export_files", True), "skills.export_files"),
         skills_codex_dir=Path(raw["skills"]["codex_dir"]).expanduser() if raw["skills"].get("codex_dir") else None,
