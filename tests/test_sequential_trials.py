@@ -48,8 +48,13 @@ def on_trial(arms: list[tuple[str, bool, float]]) -> tuple[Ledger, str]:
     return lg, "r_con"
 
 
+# The rule first registered (DESIGN_V3 3.4), which the tests written for it check; the default is now
+# `running` (docs/E5.md Section 16), tested at the end of this file.
+HALF = {**CHECK, "trials": {"centre": "half"}}
+
+
 def trial_of(lg: Ledger, rid: str):
-    return trials.evaluate_sequential(project(lg.events).records[rid], project(lg.events), attested(**CHECK))
+    return trials.evaluate_sequential(project(lg.events).records[rid], project(lg.events), attested(**HALF))
 
 
 def test_the_wealth_is_the_e0d_rule_on_the_same_sessions():
@@ -150,8 +155,8 @@ def test_measured_from_the_running_pass_rate_a_run_of_lucky_coins_promotes_nothi
     arms = [("treated" if seen[i] == "T" else "withheld", seen[i + 1] == "+", 0.5) for i in range(0, len(seen), 2)]
     lg, rid = on_trial(arms)
     world = project(lg.events)
-    registered = trials.evaluate_sequential(world.records[rid], world, attested(**CHECK))
-    running = trials.evaluate_sequential(world.records[rid], world, attested(**CHECK, trials={"centre": "running"}))
+    registered = trials.evaluate_sequential(world.records[rid], world, attested(**HALF))
+    running = trials.evaluate_sequential(world.records[rid], world, attested(**CHECK))
     assert (registered.status, registered.treated, registered.withheld) == ("positive", (12, 12), (2, 2))
     assert running.status == "open" and running.wealth < 5
 
@@ -162,12 +167,12 @@ def test_measured_from_the_running_pass_rate_a_real_contrast_still_promotes():
     arms = [("withheld", False, 0.5)] * 3 + [("treated", True, 0.5)] * 3 + [("withheld", False, 0.5)]
     lg, rid = on_trial(arms + [("treated", True, 0.5)])
     world = project(lg.events)
-    cfg = attested(**CHECK, trials={"centre": "running"})
+    cfg = attested(**CHECK)
     assert trials.evaluate_sequential(world.records[rid], world, cfg).status == "positive"
     lg, rid = on_trial(arms)
     world = project(lg.events)
     assert trials.evaluate_sequential(world.records[rid], world, cfg).status == "open"
-    assert trials.evaluate_sequential(world.records[rid], world, attested(**CHECK)).status == "positive"
+    assert trials.evaluate_sequential(world.records[rid], world, attested(**HALF)).status == "positive"
 
 
 def test_with_no_effect_the_running_rules_factor_averages_one():
