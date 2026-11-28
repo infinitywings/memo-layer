@@ -98,11 +98,16 @@ def p_better(treated: tuple[int, int], withheld: tuple[int, int]) -> float:
     return min(max(v, 0.0), 1.0)
 
 
-def wealth_factors(arm: str, q: float, good: bool) -> list[float]:
-    """One session's factor in the wealth, for each u in U_GRID."""
+def wealth_factors(arm: str, q: float, good: bool, mean: float = 0.5) -> list[float]:
+    """One session's factor in the wealth, for each u in U_GRID. `mean` is
+    what the outcome is measured from: 1/2 in the registered rule, or the
+    pass rate of the trial's sessions before this one. Either is fixed before
+    the coin is tossed, so with no effect the factor's mean is 1, and the
+    scale keeps every factor at or above 1 - u."""
     a, y = (1 if arm == "treated" else 0), (1 if good else 0)
-    z = (y - 0.5) * (a - q) / (q * (1 - q))
-    return [1 + u * 2 * min(q, 1 - q) * z for u in U_GRID]
+    z = (y - mean) * (a - q) / (q * (1 - q))
+    scale = min(q, 1 - q) / max(mean, 1 - mean)
+    return [1 + u * scale * z for u in U_GRID]
 
 
 def evaluate_sequential(rec: RecordState, world: World, cfg: Config, suspect: frozenset[str] = frozenset()) -> Trial:
@@ -128,9 +133,13 @@ def evaluate_sequential(rec: RecordState, world: World, cfg: Config, suspect: fr
             continue
         against = sess.id in suspect or _outcome_check(sess) == "due"
         good = (arm == "withheld") if against else outcome(world, sess)
+        mean = 0.5
+        if cfg.trials.centre == "running":
+            seen = counts["treated"][0] + counts["withheld"][0]
+            mean = (counts["treated"][1] + counts["withheld"][1] + 1) / (seen + 2)
         counts[arm][0] += 1
         counts[arm][1] += good
-        logs = [w + math.log(f) for w, f in zip(logs, wealth_factors(arm, q, good))]
+        logs = [w + math.log(f) for w, f in zip(logs, wealth_factors(arm, q, good, mean))]
         wealth = sum(math.exp(w) for w in logs) / len(logs)
         floor = cfg.trials.min_per_arm
         if counts["treated"][0] >= floor and counts["withheld"][0] >= floor and wealth >= cfg.trials.e_threshold:

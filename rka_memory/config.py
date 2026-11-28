@@ -47,6 +47,11 @@ class TrialConfig:
     hold_below: float = 0.1  # on hold while P(treated better) is at most this
     q_hold: float = 0.1  # the chance of delivery on hold
     cluster_similarity: float = 0.5  # token Jaccard at which two records on trial share a coin
+    # What a session's outcome is measured from: "half", the registered rule
+    # (DESIGN_V3 3.4), or "running", the pass rate of the trial's earlier
+    # sessions, so that a trial where nearly every session passes cannot be
+    # carried by the coin alone (docs/E5.md Section 16).
+    centre: str = "half"
     # How a hypothesis enters a trial under attested validation: "threshold"
     # once its model-made support would have met v2's threshold (DESIGN_V3
     # 3.4), "open" as soon as it is proposed, when an outcome check is
@@ -289,6 +294,7 @@ def _trials(raw: dict[str, Any]) -> TrialConfig:
         q_hold=_number(raw.get("q_hold", TrialConfig.q_hold)),
         cluster_similarity=_number(raw.get("cluster_similarity", TrialConfig.cluster_similarity)),
         entry=str(raw.get("entry", TrialConfig.entry)),
+        centre=_choice(str(raw.get("centre", TrialConfig.centre)), frozenset({"half", "running"}), "trials.centre"),
     )
     if t.entry not in ("threshold", "open"):
         raise ValueError(f"trials.entry must be threshold or open, not {t.entry!r}")

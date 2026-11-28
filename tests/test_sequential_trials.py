@@ -141,3 +141,39 @@ def test_a_cluster_shares_its_coin_and_takes_its_lowest_q(memory):
     assert all(len(v) == 1 for v in by_session.values())
     assert {q for v in by_session.values() for _, q in v} == {0.1}
     assert {e.payload.get("cluster") for e in coins if e.payload["record_id"] == "r_b"} == {"r_a"}
+
+
+def test_measured_from_the_running_pass_rate_a_run_of_lucky_coins_promotes_nothing():
+    """E5's false promotion: treated 12 of 12, withheld 2 of 2. Every session
+    passed, so the registered rule's wealth followed the coin alone."""
+    seen = "T+T+T+T+T+T+T+w+T+T+T+T+w+T+"
+    arms = [("treated" if seen[i] == "T" else "withheld", seen[i + 1] == "+", 0.5) for i in range(0, len(seen), 2)]
+    lg, rid = on_trial(arms)
+    world = project(lg.events)
+    registered = trials.evaluate_sequential(world.records[rid], world, attested(**CHECK))
+    running = trials.evaluate_sequential(world.records[rid], world, attested(**CHECK, trials={"centre": "running"}))
+    assert (registered.status, registered.treated, registered.withheld) == ("positive", (12, 12), (2, 2))
+    assert running.status == "open" and running.wealth < 5
+
+
+def test_measured_from_the_running_pass_rate_a_real_contrast_still_promotes():
+    """E5's calc trials: withheld sessions fail and treated ones pass. One
+    more concordant session than the registered rule needed."""
+    arms = [("withheld", False, 0.5)] * 3 + [("treated", True, 0.5)] * 3 + [("withheld", False, 0.5)]
+    lg, rid = on_trial(arms + [("treated", True, 0.5)])
+    world = project(lg.events)
+    cfg = attested(**CHECK, trials={"centre": "running"})
+    assert trials.evaluate_sequential(world.records[rid], world, cfg).status == "positive"
+    lg, rid = on_trial(arms)
+    world = project(lg.events)
+    assert trials.evaluate_sequential(world.records[rid], world, cfg).status == "open"
+    assert trials.evaluate_sequential(world.records[rid], world, attested(**CHECK)).status == "positive"
+
+
+def test_with_no_effect_the_running_rules_factor_averages_one():
+    for mean in (0.1, 0.5, 0.9, 0.99):
+        for q in (0.5, 0.1):
+            for good in (True, False):
+                treated, withheld = trials.wealth_factors("treated", q, good, mean), trials.wealth_factors("withheld", q, good, mean)
+                assert all(abs(q * t + (1 - q) * w - 1) < 1e-12 for t, w in zip(treated, withheld))
+                assert min(treated + withheld) > 0

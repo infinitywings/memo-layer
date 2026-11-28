@@ -84,6 +84,9 @@ trials:                       # randomized trials for prescriptive records (DESI
   hold_below: 0.1             # on hold while P(treated does better) is at most this
   q_hold: 0.1                 # chance of delivery while on hold
   cluster_similarity: 0.5     # records on trial this alike (token Jaccard), or linked, share one coin
+  # half: an outcome counts from 1/2, as registered. running: from the pass rate of the trial's earlier sessions,
+  # which keeps a run of lucky coins from promoting a record when nearly every session passes (docs/E5.md Section 16).
+  centre: half
 
 checks:                       # when a session's test results are weak (DESIGN_V2 5.1 rule 2, 8.1; refined by the PI)
   # Test files, by name. Changing or removing existing tests makes them weak; adding new tests does not.
