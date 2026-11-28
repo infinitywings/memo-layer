@@ -39,8 +39,41 @@ def load(root: Path) -> dict[tuple[str, int, str], list[dict]]:
     return runs
 
 
-def summarize(fixture: str, arm: str, rows: list[dict]) -> dict:
+def ledger_facts(run_dir: Path, rows: list[dict]) -> dict:
+    """From the run's ledger: each trial promotion, and each session that was handed a record its own trial
+    coin withheld (the gloss can do that; it spoils that record's trial)."""
+    path = run_dir / "ledger" / "ledger.jsonl"
+    if not path.exists():
+        return {}
+    events = [json.loads(line) for line in path.read_text().splitlines()]
+    number = {r["sid"]: r["n"] for r in rows}
+    text = {e["payload"].get("record_id") or e["payload"].get("id"): (e["actor"], e["payload"].get("content", "")) for e in events if e["kind"] == "record_proposed"}
+    withheld = {(e["session_id"], e["payload"].get("record_id")) for e in events if e["kind"] == "trial" and e["payload"].get("arm") == "withheld"}
+    coins = sum(e["kind"] == "trial" for e in events)
+    spoiled = sorted({number.get(e["session_id"]) for e in events if e["kind"] == "packet_delivered"
+                      for rid in e["payload"].get("record_ids") or () if (e["session_id"], rid) in withheld} - {None})
+    model_delivered = sorted({number.get(e["session_id"]) for e in events if e["kind"] == "packet_delivered"
+                              and e["payload"].get("channel") == "session_start"
+                              for rid in e["payload"].get("record_ids") or () if text.get(rid, ("",))[0] == "model"} - {None})
+    promoted = []
+    seen: list[str] = []
+    for e in events:
+        if e["kind"] == "session_start" and e["session_id"] not in seen:
+            seen.append(e["session_id"])
+        if e["kind"] == "rung_change" and "contrast" in (e["payload"].get("reason") or "") and e["payload"].get("to") == "L2":
+            rid = e["payload"]["record_id"]
+            promoted.append({"after_session": number.get(seen[-1]) if seen else None, "reason": e["payload"]["reason"], "text": text.get(rid, ("", ""))[1]})
+    passes = {r["n"]: r["pass"] for r in rows}
+    for p in promoted:
+        later = [passes[n] for n in passes if p["after_session"] is not None and n > p["after_session"]]
+        p["pass_after"] = f"{sum(later)}/{len(later)}"
+    return {"coins": coins, "promoted": promoted, "spoiled_trial_sessions": spoiled, "model_text_sessions": len(model_delivered)}
+
+
+def summarize(fixture: str, arm: str, rows: list[dict], run_dir: Path | None = None) -> dict:
     out = e4a.summarize(fixture, MEMORY[arm], rows)
+    if run_dir is not None and MEMORY[arm] == "gated":
+        out |= ledger_facts(run_dir, rows)
     measured = [r for r in rows if r["n"] in e4a.MEASURED]
     out["ci_disagrees"] = [r["n"] for r in rows if r.get("ci_pass") is not None and r["ci_pass"] != r["pass"]]
     if MEMORY[arm] == "gated":
@@ -67,7 +100,8 @@ def main() -> int:
     ap.add_argument("root", nargs="?", type=Path, default=REPO / "workload-runs" / "e5")
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
-    table = {key: summarize(key[0], key[2], rows) for key, rows in load(args.root).items()}
+    table = {key: summarize(key[0], key[2], rows, args.root / f"seed-{key[1]}" / f"e5-{key[0]}-{key[2]}")
+             for key, rows in load(args.root).items()}
     if args.json:
         print(json.dumps({"|".join(map(str, k)): v for k, v in table.items()}, indent=1))
         return 0
@@ -86,9 +120,14 @@ def main() -> int:
               f"{f['U']:>4.0%} {f['T_X']:>4.0%} {f['T_A']:>4.0%} {f['F_A']:>4.0%}   "
               f"{str(s.get('pinned_from', '')):>4} {str(s.get('pinned_held', '')):>5} {str(s.get('gloss_sessions', '')):>5}  "
               f"{s['seconds']:>6.0f} {s['hook_seconds']:>5.1f} {s['end_seconds']:>4.0f} {s['cost_usd']:>6.2f}{notes}")
-    for (fixture, seed, arm), s in sorted(table.items()):
-        for text in s.get("gloss_texts") or ():
-            print(f"gloss, {fixture} s{seed}: {text}")
+    print()
+    for (fixture, seed, arm), s in sorted(table.items(), key=lambda kv: (kv[0][0], kv[0][1], ARMS.index(kv[0][2]))):
+        if "coins" not in s:
+            continue
+        print(f"{fixture} s{seed} {arm}: {s['coins']} trial coins, {len(s['promoted'])} promoted; sessions given the miner's own text "
+              f"{s['model_text_sessions']}; sessions handed a record their coin withheld {s['spoiled_trial_sessions']}")
+        for p in s["promoted"]:
+            print(f"    after s{p['after_session']}: {p['reason']}; passes after it {p['pass_after']}\n      {p['text'][:260]}")
     pairs = sorted({(f, s) for f, s, _ in table})
     full = len(e4a.MEASURED)
     tests = [

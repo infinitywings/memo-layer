@@ -215,6 +215,10 @@ def test_the_gloss_shows_the_miners_reading_under_the_record_only_when_turned_on
     assert "The memory system's reading of that failure, not the user's words: add must raise TypeError for bool arguments" in on.render()
     assert records(mem)["add must raise TypeError for bool arguments"] == "L1"
 
+    mem.append(Event.new(Kind.TRIAL, Actor.RUNNER, "s2", {"record_id": "r_reading", "arm": "withheld", "q": 0.5, "coin": 0.7}))
+    mem, tried = packet()
+    assert "r_reading" not in tried.record_ids
+
 
 def test_a_pin_never_reads_through_a_link_or_outside_the_project(pinned, tmp_path):
     secret = tmp_path / "secret.txt"

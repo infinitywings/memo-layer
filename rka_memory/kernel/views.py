@@ -276,10 +276,13 @@ def _gloss(rec: RecordState, world: World, labels: Labels, cfg: Config, state: S
     """The earliest hypothesis the miner wrote about the failure of the
     pinned test `rec` reports: its model-made support cites a run of the
     user's check that reported that test failed (docs/E5.md). Shown under
-    `rec` as the memory system's reading; its label does not change."""
+    `rec` as the memory system's reading; its label does not change. Never a
+    record that has been on trial: only its coin may hand it to a session,
+    or the sessions that were to go without it no longer do (E5 found this)."""
     said = collapse(rec.spec.content)
     if not said.startswith(pins.PREFIX) or not check_printed(rec, world, cfg):
         return None
+    taken = taken | {str(ev.payload.get("record_id")) for ev in world.trials}
     for other in sorted(world.records.values(), key=lambda r: world.position[r.proposed.id]):
         if other.id in taken or other.proposed.actor is not Actor.MODEL or labels.rung(other.id) is not Rung.L1:
             continue
