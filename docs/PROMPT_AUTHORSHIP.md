@@ -1,6 +1,6 @@
 # Who wrote the prompt
 
-Design for E4 finding 1 (docs/E4.md, Section 10). Status: proposed, nothing built.
+Design for E4 finding 1 (docs/E4.md, Section 10). Status: steps 1 and 2 of Section 10 are built in commit 1a556ea; Section 12 says what was built and where it differs from the proposal.
 
 ## 1. The problem
 
@@ -57,12 +57,12 @@ prompts:
 
 `auto` reads `CLAUDE_CODE_ENTRYPOINT`, which the CLI's parent sets. The Python SDK sets `sdk-py` (`claude_agent_sdk/_internal/transport/subprocess_cli.py`), and the bundled CLI also knows `sdk-ts` and `sdk-cli`. `auto` gives `user` for a short list of interactive entry points and `app` for everything else, including an unset or unknown value. An application whose user types every prompt sets `author: user`. `rka-memory doctor` prints the author in force and why.
 
-Two facts to confirm before coding, each one probe:
+Both facts this rests on were probed on 2026-11-27 with a plugin hook that writes the variable to a file:
 
-1. The plugin's hook process inherits `CLAUDE_CODE_ENTRYPOINT`.
-2. The values the interactive surfaces set (terminal CLI, IDE extensions, desktop app).
+1. The hook process inherits the variable. Under the Python SDK it read `sdk-py`.
+2. The CLI sets the variable itself. Started with `-p` and the variable unset, its hook read `sdk-cli`. A session of the desktop app's Code tab reads `claude-desktop`.
 
-If the first fails, `auto` cannot work under route P and the default becomes `app` whenever the key is absent from an SDK install's config. Route N passes the author as an argument and does not need the variable.
+The interactive list is `cli`, `claude-vscode`, `claude-desktop` and `claude-desktop-3p`, taken from the names in the CLI 2.1.332 binary. The terminal value `cli` comes from the binary and was not observed in a run.
 
 ## 5. What changes for each consumer
 
@@ -84,6 +84,8 @@ Out of band, never inside the prompt. A marker inside the prompt can be forged b
 ```bash
 rka-memory said --session <id> --file -
 ```
+
+As built, this is the Python call `Memory.said(session_id, text)` and there is no CLI command; Section 12 says why.
 
 Route N gets the same call as `mem.user_said(session_id, text)`, and verdicts as `mem.verdict(record_id, confirm=...)`. The application calls them from its own code when its own user typed something. The agent cannot. The guard already denies the agent's tools every CLI command except `doctor`, and a confirm or reject through the MCP tools does not count as the user's.
 
@@ -128,3 +130,19 @@ All without a model.
 1. Default for an unknown entry point. Proposed: `app`.
 2. Whether step 2 ships with step 1. Proposed: yes. Without it an SDK application with a real user cannot state a rule.
 3. Whether to add the length bound of Section 7 for typed prompts, and from which ledger to take N.
+4. Whether an application that is not Python gets a way to call `said` and the verdicts without a terminal, and what protects it.
+
+## 12. As built (2026-11-27, commit 1a556ea)
+
+Built as proposed: `Actor.APP`, `Kind.USER_SAID`, `prompts.author`, the adapter's `prompt_author`, the verdict and repeat edits in `on_user_prompt_submit`, and the delivery source line. `domain.testimony(ev)` is the one test of "these are the user's own words", and the extractor and the quote check both call it.
+
+Four differences from the proposal.
+
+1. **`said` is a Python call, not a CLI command.** `Memory.said(session_id, text)` records the event. Every CLI command that acts as the user refuses to run without a terminal on stdin (`cli._has_a_terminal`), because an agent's shell has none. An application's subprocess has none either. A `said` command under that rule would be useless to an application, and one outside it would let any process that can run the binary speak as the user. An application not written in Python therefore has no path yet. Opening one is a change to that rule and is the user's decision (Section 11, item 4).
+2. **Codex.** `auto` reads only `CLAUDE_CODE_ENTRYPOINT`, which Codex does not set, so a Codex install runs as `app` until its config says `prompts.author: user`. No signal that separates the Codex terminal from `codex exec` is known.
+3. **Repeats.** A typed prompt is compared only with earlier typed prompts. A person who types what a scheduled job sends is not repeating themself.
+4. **Doctor.** `rka-memory doctor` prints the configured author and how many logged prompts were typed and how many were composed. It does not print the entry point, because doctor runs in a shell and not in a hook.
+
+Tests: `tests/test_prompt_author.py`, 18 cases, no model. The suite is 575 passed. Against the Agent SDK with `claude-opus-5-5`, `scripts/e4_sdk_smoke.py --only 0.13,0.15,0.15b,0.15c,0.17` passed. Check 0.15b, the ticket with the extractor's answer fixed to quote it, reached L2 at once before this change and now leaves no record. Check 0.13 is reversed: `rkm reject` as an SDK application's prompt records nothing and goes to the model.
+
+Not built: Section 7's length bound, and `mem.user_said` for route N, which does not exist yet.
