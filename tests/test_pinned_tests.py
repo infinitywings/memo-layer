@@ -244,3 +244,19 @@ def test_a_literal_counts_only_as_the_message_of_its_own_tests_failure():
         "The user's test test_one (t/test_a.py) failed",
         'The user\'s test test_two (t/test_a.py) failed: "the real message of two"',
     ]
+
+
+def test_a_pin_never_reads_a_hard_link_or_through_a_linked_directory(pinned, tmp_path):
+    import os
+
+    secret = tmp_path / "secret.txt"
+    secret.write_text("def test_secret():\n    token = 'do not copy me anywhere'\n")
+    os.link(secret, pinned / "tests" / "test_hard.py")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "test_far.py").write_text("def test_far():\n    token = 'do not copy me anywhere'\n")
+    (pinned / "linked").symlink_to(outside, target_is_directory=True)
+    payload = Memory.open().pin_tests(str(pinned)).payload
+    assert payload["links"] == ["tests/test_hard.py"] and "tests/test_calc.py" in payload["files"]
+    kept = [(Memory.open().cfg.ledger_dir / "blobs" / sha).read_text() for sha in payload["files"].values()]
+    assert not any("do not copy me" in text for text in kept)

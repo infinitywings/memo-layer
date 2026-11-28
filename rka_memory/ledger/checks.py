@@ -27,6 +27,7 @@ import os
 import pwd
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -591,16 +592,36 @@ def pin_payload(root: Path, cfg: Config, only: Iterable[str] = (), leave_out: It
 
 
 def _own_bytes(path: Path, real_root: Path) -> bytes | None:
-    """The content of a regular file inside the project, read without
-    following a link at its last step; None for anything else."""
+    """The content of a regular file of the project, or None. The path is
+    walked from the project's root one component at a time, each opened
+    relative to the last and never through a link, so a directory swapped for
+    a link while the pin runs is not followed. A file with a second hard link
+    may be some other file's content under a project name, and one on another
+    device is not the project's; neither is read."""
     try:
-        if path.is_symlink() or not path.resolve().is_relative_to(real_root):
+        parts = path.relative_to(real_root).parts if path.is_absolute() and path.is_relative_to(real_root) else None
+        if parts is None:
+            parts = path.resolve(strict=False).parent.relative_to(real_root).parts + (path.name,)
+        fd = os.open(real_root, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except (OSError, ValueError):
+        return None
+    try:
+        device = os.fstat(fd).st_dev
+        for i, part in enumerate(parts):
+            last = i == len(parts) - 1
+            flags = os.O_RDONLY | os.O_NOFOLLOW | (0 if last else os.O_DIRECTORY)
+            nxt = os.open(part, flags, dir_fd=fd)
+            os.close(fd)
+            fd = nxt
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_dev != device:
             return None
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(os.dup(fd), "rb") as fh:
+            return fh.read()
     except OSError:
         return None
-    with os.fdopen(fd, "rb") as fh:
-        return fh.read()
+    finally:
+        os.close(fd)
 
 
 def pinned_command(pin: dict) -> list[str]:
