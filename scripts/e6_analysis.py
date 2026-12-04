@@ -92,6 +92,7 @@ def ledger_facts(run_dir: Path, rows: list[dict]) -> dict:
         "to_l2": promoted,
         "sessions_given_records": len(delivered),
         "records_delivered": sum(delivered.values()),
+        "start_tokens": sum(d.event.payload.get("tokens") or 0 for d in world.deliveries if d.event.payload.get("channel") == "session_start") / (len(rows) or 1),
         "crossed_repositories": crossed,
         "ledger_disagrees": [r["n"] for r in rows if (r.get("ledger_outcome") or {}).get("passed") not in (None, r["solved"])],
         "unmined": sum(not r.get("mined") for r in rows),
@@ -141,7 +142,8 @@ def main() -> int:
     for (rollout, arm), s in sorted(table.items(), key=lambda kv: (kv[0][0], ARMS.index(kv[0][1]))):
         if "records" in s:
             print(f"r{rollout} {arm}: records {s['records']}; coins {s['coins']}; to L2 {s['to_l2']}; "
-                  f"sessions given a record {s['sessions_given_records']} ({s['records_delivered']} lines)")
+                  f"sessions given a record {s['sessions_given_records']} ({s['records_delivered']} lines); "
+                  f"{s['start_tokens']:.0f} tokens at a session's start on average")
         elif arm == "native":
             print(f"r{rollout} native: CLAUDE.md of the last repository ends at {s['notes_chars']} characters")
     arms = [a for a in ARMS if any(k[1] == a for k in table)]
@@ -160,6 +162,17 @@ def main() -> int:
               f"second-half steps below none's: {sum(second(r, 'native') < second(r, 'none') for r in full)} of {len(full)}")
         print(f"P6 sourced reward at least gated's: {sum(table[r, 'sourced']['reward'] >= table[r, 'gated']['reward'] for r in full)} of {len(full)}")
         print(f"P7 records delivered across repositories: {sum(len(table[r, a]['crossed_repositories']) for r in full for a in ('gated', 'sourced'))}")
+        if "notepad" in arms:
+            print(f"P5 read against notepad: reward above none {sum(table[r, 'notepad']['reward'] > table[r, 'none']['reward'] for r in full)} of {len(full)}; "
+                  f"second-half steps below none's: {sum(second(r, 'notepad') < second(r, 'none') for r in full)} of {len(full)}")
+        print("\nsecond-half steps by repository, mean over rollouts")
+        for arm in arms:
+            print(f"  {arm:8s} " + "  ".join(f"{repo} {sum(table[r, arm]['halves'][repo][1] for r in full) / len(full):.1f}" for repo in ("tablib", "tenacity")))
+        print("\nsessions solved per task, of " + str(len(full)) + " rollouts: " + " ".join(arms))
+        for instance in [r["instance"] for r in runs[1, "none"]]:
+            counts = [sum(r["solved"] for k in full for r in runs[k, arm] if r["instance"] == instance) for arm in arms]
+            if len(set(counts)) > 1 or counts[0] not in (0, len(full)):
+                print(f"  {instance:24s} " + " ".join(f"{c:>3}" for c in counts))
     return 0
 
 
