@@ -44,18 +44,31 @@ def _literals(fn: ast.AST) -> list[str]:
 
 def tests_in(source: str) -> dict[str, list[str]]:
     """Each test of a Python test file, named as pytest names it after the
-    file (`test_x`, `TestCalc::test_x`), with its string literals."""
+    file (`test_x`, `TestCalc::test_x`), with its string literals. A class
+    holds tests when pytest collects it: its name starts with `Test`, or it
+    is a unittest case, by a base named `...TestCase` or by a base in this
+    file that is one (E6 found tablib's `XLSTests(BaseTestCase)`)."""
     try:
         tree = ast.parse(source)
     except (SyntaxError, ValueError):
         return {}
     out: dict[str, list[str]] = {}
+    cases: set[str] = set()
+
+    def base_name(node: ast.expr) -> str:
+        return node.attr if isinstance(node, ast.Attribute) else getattr(node, "id", "")
+
+    def collected(cls: ast.ClassDef) -> bool:
+        if cls.name.startswith("Test") or any(base_name(b).endswith("TestCase") or base_name(b) in cases for b in cls.bases):
+            cases.add(cls.name)
+            return True
+        return False
 
     def visit(body: list[ast.stmt], prefix: str) -> None:
         for node in body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test"):
                 out[prefix + node.name] = _literals(node)
-            elif isinstance(node, ast.ClassDef) and node.name.startswith("Test"):
+            elif isinstance(node, ast.ClassDef) and collected(node):
                 visit(node.body, f"{prefix}{node.name}::")
 
     visit(tree.body, "")

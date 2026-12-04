@@ -65,6 +65,16 @@ def test_a_pinned_tests_literals_and_name_are_read_from_its_source():
     assert pins.sentences({"tests": {"tests/test_calc.py": found}}) >= {NAMED, SAID}
 
 
+def test_unittest_cases_are_tests_whatever_they_are_called():
+    source = (
+        "import unittest\n\n\nclass BaseTestCase(unittest.TestCase):\n    def setUp(self):\n        pass\n\n\n"
+        "class XLSTests(BaseTestCase):\n    def test_xls_export(self):\n        self.assertEqual(1, 1)\n\n\n"
+        "class Deeper(XLSTests):\n    def test_more(self):\n        pass\n\n\n"
+        "class Helper:\n    def test_not_collected(self):\n        pass\n"
+    )
+    assert sorted(pins.tests_in(source)) == ["Deeper::test_more", "XLSTests::test_xls_export"]
+
+
 def test_a_failing_pinned_test_becomes_a_record_in_its_own_words_on_the_second_failure(pinned, capsys, tmp_path):
     mem, verdict, output = session(capsys, pinned, tmp_path, "s1")
     assert (verdict.payload["passed"], verdict.payload["pin"], output.payload["failed"]) == (False, True, [SAID])

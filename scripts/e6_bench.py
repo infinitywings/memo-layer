@@ -9,6 +9,7 @@ that fix, which the agent never sees, judge the change.
   gated    rka-memory; the user pins each issue's tests before its session
   sourced  rka-memory, with every unvalidated note delivered under its source
   native   CLAUDE.md in the project, kept by the agent, carried forward
+  notepad  notes a curator model rewrites after each session (E2's baseline), delivered whole
 
 The benchmark's data carries a canary and must stay out of this repository:
 it is read from workload-runs/e6/clbench, which git ignores, and the two
@@ -47,8 +48,8 @@ from rka_memory import config as config_mod  # noqa: E402
 DATA = REPO / "workload-runs" / "e6"
 DATASET = DATA / "clbench" / "data" / "codebase_adaptation" / "final-dataset.jsonl"
 SCHEDULE = DATA / "clbench" / "src" / "tasks" / "codebase_adaptation" / "schedules" / "default.json"
-ARMS = ("none", "gated", "sourced", "native")
-MEMORY = ("gated", "sourced")
+ARMS = ("none", "gated", "sourced", "native", "notepad")
+MEMORY = ("gated", "sourced", "notepad")
 DEPS = ["pytest", "pytest-cov", "pytest-asyncio", "pyyaml", "pandas", "openpyxl", "xlrd", "xlwt", "odfpy", "tabulate",
         "markuppy", "tornado", "typeguard"]
 # pytest is imported before the project is importable (rka_memory.ledger.checks.RUN_PYTEST); a src layout is added.
@@ -213,8 +214,8 @@ class Run(e4.Run):
         return {
             "ledger": {"dir": str(self.ledger)},
             "core": {"sync_on_session_end": False},
-            "miner": {"backend": "claude_cli", "model": self.model},
-            "notepad": {"backend": "none"},
+            "miner": {"backend": "silent"} if self.arm == "notepad" else {"backend": "claude_cli", "model": self.model},
+            "notepad": {"backend": "claude_cli", "model": self.model} if self.arm == "notepad" else {"backend": "none"},
             "hooks": {"background": "inline"},
             "prompts": {"author": "user"},
             "skills": {"dir": str(self.out / "skills"), "export_files": False},
