@@ -6,6 +6,10 @@ pinned test that failed and nothing is delivered. If the attempt failed, the
 saved workspace is retried twice through the notepad arm's channel with the
 curator off: `plain` with no notes, `report` with those sentences.
 
+With --built the retry is one session, `built`, in the gated arm on the
+first attempt's own ledger, so what it receives is the status report the
+product now builds (docs/DESIGN_V4.md 5a) and nothing the harness wrote.
+
 Usage:
   uv run --group e4 python scripts/e8_bench.py --work DIR --repeats 1,2,3,4,5
 """
@@ -50,14 +54,16 @@ class Stage(e6.Run):
     """One session of a unit: `first`, or a retry (`plain`, `report`) from the workspace the first attempt left."""
 
     def __init__(self, label: str, instance: str, repeat: int, work: Path, out: Path, model: str) -> None:
-        super().__init__("gated" if label == "first" else "notepad", repeat, work, out, model)
+        super().__init__("gated" if label in ("first", "built") else "notepad", repeat, work, out, model)
         slug = instance.split("__")[1]
         self.label = label
         self.unit = self.shared / "e8" / f"{slug}-{repeat}"
         self.work = self.unit / label
         self.scratch = self.work / "scratch"
         self.out = out.resolve() / f"repeat-{repeat}" / f"e8-{slug}" / label
-        self.ledger, self.clock, self.rows_file = self.out / "ledger", self.out / "clock", self.out / "rows.jsonl"
+        # `built` goes on in the first attempt's ledger: the report it gets is the engine's reading of that ledger.
+        self.ledger = self.out.parent / "first" / "ledger" if label == "built" else self.out / "ledger"
+        self.clock, self.rows_file = self.out / "clock", self.out / "rows.jsonl"
         self.deny = (out.resolve(), REPO / "workload", REPO / "scripts", e6.DATA, e6.DATA.parent / "e7", DATA)
         tasks = {task["instance_id"]: (repo, task) for repo, stage in e6.schedule() for task in stage}
         self.sessions = [tasks[instance]]
@@ -124,13 +130,16 @@ class Stage(e6.Run):
         return row
 
 
-def unit(instance: str, repeat: int, work: Path, out: Path, model: str) -> int:
+def unit(instance: str, repeat: int, work: Path, out: Path, model: str, built: bool = False) -> int:
     first = Stage("first", instance, repeat, work, out, model)
     row = first.session(e6.PROMPT.format(issue=first.task["problem_statement"]))
     if row["solved"] or row["error"]:
         return 0
     saved = first.unit / "saved"
     prompt = RETRY.format(issue=first.task["problem_statement"])
+    if built:
+        Stage("built", instance, repeat, work, out, model).session(prompt, saved)
+        return 0
     report = "\n".join([REPORT, *(f"- {s}" for s in row.get("sentences") or ())]) if row.get("sentences") else ""
     Stage("plain", instance, repeat, work, out, model).session(prompt, saved)
     Stage("report", instance, repeat, work, out, model).session(prompt, saved, report)
@@ -145,6 +154,7 @@ def main() -> int:
     ap.add_argument("--repeats", default="1")
     ap.add_argument("--model", default=e4.MODEL)
     ap.add_argument("--jobs", type=int, default=6)
+    ap.add_argument("--built", action="store_true")
     ap.add_argument("--one", nargs=2, metavar=("INSTANCE", "REPEAT"))
     args = ap.parse_args()
     work = args.work.resolve()
@@ -152,12 +162,12 @@ def main() -> int:
         raise SystemExit("--work must be outside the repository")
     e6.prepare(work)
     if args.one:
-        return unit(args.one[0], int(args.one[1]), work, args.out, args.model)
+        return unit(args.one[0], int(args.one[1]), work, args.out, args.model, args.built)
     jobs = [(t, r) for r in args.repeats.split(",") for t in args.tasks.split(",")]
 
     def launch(job: tuple[str, str]) -> int:
         return subprocess.run([sys.executable, __file__, "--work", str(work), "--out", str(args.out), "--model", args.model,
-                               "--one", *job]).returncode
+                               *(["--built"] if args.built else []), "--one", *job]).returncode
 
     with ThreadPoolExecutor(max_workers=args.jobs) as pool:
         codes = list(pool.map(launch, jobs))
