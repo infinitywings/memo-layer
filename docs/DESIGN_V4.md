@@ -122,7 +122,7 @@ Live per-record trials stay. They cost nothing measurable in E6 and promoted the
 
 Each stage ends in a check, and the next starts only if it passes. Predictions are registered before each run.
 
-1. **Replay trial on E6's saved runs, about $40.** Three candidate rules: the one the notepad wrote, a placebo of the same length, and a rule that names one task's fix. Prediction: the first is promoted or leads, the placebo is not promoted, the third fails on held-out tasks. This decides whether 5.2 can tell them apart at all.
+1. **Which part of the notepad's notes solved the task: docs/E7.md, about $75.** A recheck of E6 found a second explanation, a memo of a solved sibling task, so the stage now runs six fixed notes, one part each, on five tasks. Its decision rules can withdraw Section 5.
 2. **The runner's proposal on E6's saved ledgers, no model** (Section 4's check).
 3. **A longer stream, about $500.** Sixty or more issues from two or three repositories, five rollouts, arms none, v3, v4 and notepad. Measures in the order the literature supports: steps and tokens, the share of delivered records that harm by leave-one-out, then solved tasks as a guard. Power is computed from E6's per-task variance before the stream is fixed.
 
