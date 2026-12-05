@@ -58,7 +58,8 @@ class Stage(e6.Run):
         slug = instance.split("__")[1]
         self.label = label
         self.unit = self.shared / "e8" / f"{slug}-{repeat}"
-        self.work = self.unit / label
+        # `built` retries in the first attempt's own directory: a project is its path, and the report is the project's.
+        self.work = self.unit / ("first" if label == "built" else label)
         self.scratch = self.work / "scratch"
         self.out = out.resolve() / f"repeat-{repeat}" / f"e8-{slug}" / label
         # `built` goes on in the first attempt's ledger: the report it gets is the engine's reading of that ledger.

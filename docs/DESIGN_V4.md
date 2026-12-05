@@ -112,7 +112,9 @@ This is SkillForge's acceptance test with an anytime-valid bound, and Anthropic'
 - A replay costs two sessions a pair. Seven pairs at E6's prices is about $5 a rule.
 - A stream needs about ten failed sessions before any rule can finish. E6's 19 tasks held five. No method in Section 2 does better from so little.
 
-## 5a. A status report for the first retry (added 2026-12-05)
+## 5a. A status report for the first retry (added 2026-12-05, built the same day)
+
+**Built** in commit 3404d9a (`kernel.views.status`, six tests in `tests/test_status_report.py`). The rule as built is in docs/LADDER.md. One thing is stricter than the text below: the report ends when the user pins a failing test's file with changed content, not only when the test leaves the pin.
 
 A pinned test that fails once gives a runner record that waits at L1 for a second failure. So the session that retries the task receives nothing. docs/E8.md tested delivering the runner's sentences to that session: 41 of 44 retries solved against 25 of 44 without, 17 winning pairs to 1, in fewer steps.
 
@@ -151,4 +153,4 @@ What v4 would claim if these hold: nothing false reaches the agent, setup knowle
 - **D4.** Remove the gloss, the threshold mode and the `half` centre. Recommended: yes.
 - **D5. Done.** Stage 1 ran as docs/E7.md and stopped Section 5.
 - **D6. Decided 2026-12-04: not built** (RKA dec_01M9293CNFRG457B6XC7QFQSP3). A record of a change that passed the user's tests is in the repository already.
-- **D7, new.** Build the status report of Section 5a. E8's registered rule says build. Recommended: yes.
+- **D7. Decided and built 2026-12-05** (RKA dec_01M93GCPEHPYH86E008KXG3Y0R). The status report of Section 5a.
