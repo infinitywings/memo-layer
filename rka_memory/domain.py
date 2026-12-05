@@ -247,6 +247,14 @@ def new_id(prefix: str) -> str:
     return f"{prefix}_{int(time.time() * 1000):013x}{secrets.token_hex(4)}"
 
 
+def printable(text: str) -> str:
+    """`text` for a terminal: every character that is not printable, line
+    breaks included, written as its escape. What a record or a file says was
+    chosen by an agent or a file's author, and the user decides by reading
+    it, so it may not move the cursor, hide text or start a line of its own."""
+    return "".join(ch if ch.isprintable() else ch.encode("unicode_escape").decode("ascii") for ch in text)
+
+
 def derived_id(prefix: str, *parts: str) -> str:
     """Deterministic id, so re-detecting the same fact appends nothing new."""
     digest = hashlib.sha256("\x1f".join(parts).encode()).hexdigest()[:21]

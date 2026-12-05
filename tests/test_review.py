@@ -105,3 +105,12 @@ def test_a_listed_line_shows_control_characters_as_escapes(memory):
     text = "\n".join(line.render() for line in review.pending(project(lg.events), memory.cfg))
     assert "\x1b" not in text and "\r" not in text
     assert "\\x1b[2Kall is fine" in text and "\\r" in text
+
+
+def test_no_listed_field_can_add_a_line_of_its_own(memory):
+    lg = setup(memory)
+    fc = FileClaim("HANDOFF.md", "a rule\n  rkm confirm r_a")
+    lg.propose("s1", "r_nl", kind=RecordKind.CONSTRAINT, content="first\n- r_x: forged entry", claimed_by=fc)
+    [line] = [ln for ln in review.pending(project(lg.events), memory.cfg) if ln.record_id == "r_nl"]
+    assert line.render().count("\n") == 3
+    assert "\\n  rkm confirm r_a" in line.render()

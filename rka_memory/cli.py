@@ -6,7 +6,7 @@ import argparse
 import json
 import sys
 from rka_memory.config import ARMS
-from rka_memory.domain import clock_now
+from rka_memory.domain import clock_now, printable
 from pathlib import Path
 
 
@@ -64,7 +64,7 @@ def cmd_status(args) -> int:
     rows = sorted(world.records.values(), key=lambda r: (-(r.rung.order if r.rung else -2), r.id))
     for r in rows:
         rung = r.rung.value if r.rung else "-"
-        print(f"{rung:4} {r.id}  {r.spec.kind.value:10}  {r.spec.content[:90]}")
+        print(f"{rung:4} {r.id}  {r.spec.kind.value:10}  {printable(r.spec.content[:90])}")
     print(f"\n{len(world.events)} events, {len(world.sessions)} sessions, {len(world.records)} records", file=sys.stderr)
     if world.anomalies:
         print(f"{len(world.anomalies)} skipped rung changes (gate races): run `rka-memory replay`", file=sys.stderr)

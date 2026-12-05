@@ -291,6 +291,52 @@ def _plain_test_run(command: str, cfg: Any) -> bool:
     return argv is not None and any(argv[: len(w)] == w for w in wanted)
 
 
+_ENV_SHOWN = re.compile(r"(?:PYTHONPATH|NODE_PATH)=[\w.:-][\w./:-]*")
+
+
+def _inside(rel: str) -> bool:
+    return bool(rel) and not rel.startswith(("-", "~", "/")) and ".." not in Path(rel).parts
+
+
+def _shown_way(command: str, cfg: Any) -> bool:
+    """A way to run the tests whose whole effect is on the line the user will
+    read: steps into directories of the project, then one command, which is a
+    configured runner, perhaps with a search path set to places inside the
+    project, or `python -c` with code that names a runner. Nothing else
+    passes: no other program before or after, no pipe but the output filter
+    at the end, no redirection, no substitution. A list of what is allowed,
+    not of what is not (security review, 2026-12-05)."""
+    lex = shlex.shlex(_OUTPUT_FILTER.sub("", command), posix=True, punctuation_chars=True)
+    lex.whitespace_split = True
+    try:
+        tokens = list(lex)
+    except ValueError:
+        return False
+    segments: list[list[str]] = [[]]
+    for token in tokens:
+        if token in ("&&", ";"):
+            segments.append([])
+        elif set(token) <= set("();<>|&"):
+            return False
+        else:
+            segments[-1].append(token)
+    *moves, last = segments
+    if any(len(move) != 2 or move[0] != "cd" or not _inside(move[1]) for move in moves):
+        return False
+    while last and ENV_NAME.match(last[0]):
+        if not _ENV_SHOWN.fullmatch(last[0]) or ".." in last[0]:
+            return False
+        last = last[1:]
+    if len(last) >= 3 and last[0] in ("python", "python3") and last[1] == "-c":
+        return _names_a_runner(last[2], cfg)
+    argv = adapter.command_argv(shlex.join(last)) if last else None
+    wanted = [w for w in map(adapter.command_argv, cfg.test_commands) if w]
+    return argv is not None and any(argv[: len(w)] == w for w in wanted)
+
+
+ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
+
+
 def _names_a_runner(command: str, cfg: Any) -> bool:
     runners = {w[0] for w in map(adapter.command_argv, cfg.test_commands) if w}
     return any(re.search(rf"(?<![\w./-]){re.escape(r)}(?![\w-])", command) for r in runners)
@@ -298,8 +344,8 @@ def _names_a_runner(command: str, cfg: Any) -> bool:
 
 def _setup_record(memory: Memory, session_id: str) -> list[Event]:
     """docs/DESIGN_V4.md Section 4: when the obvious way to run the tests
-    ran none in a session, and a later command that is not that way and names
-    a test runner ran them, the runner proposes the pair as a record, in a
+    ran none in a session, and a later command that is not that way and
+    whose whole effect is on the line (`_shown_way`) ran them, the runner proposes the pair as a record, in a
     fixed sentence around the two commands. Two plain runs that differ in
     their arguments say nothing: whatever changed between them was not the
     command. The agent chose both commands, so the record waits for the
@@ -314,12 +360,11 @@ def _setup_record(memory: Memory, session_id: str) -> list[Event]:
         for root in {project, os.path.realpath(project)}:
             command = command.replace(root, ".")
         command = command.strip()
-        # One line, short, and not stepping out of wherever the shell stood: `cd ..` means nothing from the project's root.
+        # One line, short, and nothing the shell would expand.
         # The user reads this in a terminal and decides on it, so nothing in it may move the cursor or hide text:
         # printable characters only. And nothing that runs a second program the line does not show.
-        fits = command and command.isprintable() and "`" not in command and "$(" not in command and len(command) <= SETUP_COMMAND_CHARS
-        hidden = re.search(r"\|\s*(?:\S*/)?(?:sh|bash|zsh|dash|ksh|fish)\b|\bcd\s+\.\.(?:/|\s|$)", command)
-        return command if fits and not hidden else None
+        fits = command and command.isprintable() and "`" not in command and "$" not in command and len(command) <= SETUP_COMMAND_CHARS
+        return command if fits else None
 
     runs = [(e, shown(str(e.payload.get("command") or ""))) for e in world.session(session_id).events
             if e.kind is Kind.EXIT_CODE and isinstance(e.payload.get("tests_seen"), int)]
@@ -329,7 +374,7 @@ def _setup_record(memory: Memory, session_id: str) -> list[Event]:
         return []
     worked = next(((e, text) for e, text in runs[failed + 1 :]
                    if text and e.payload["tests_seen"] > 0 and e.payload.get("code") == 0
-                   and not _plain_test_run(text, cfg) and _names_a_runner(text, cfg)), None)
+                   and not _plain_test_run(text, cfg) and _shown_way(text, cfg)), None)
     if worked is None:
         return []
     waiting = review.answered(world)

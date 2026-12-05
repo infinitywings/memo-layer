@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from rka_memory.config import Config
-from rka_memory.domain import Actor, Kind, clock_now
+from rka_memory.domain import Actor, Kind, clock_now, printable
 from rka_memory.world import RecordState, World
 
 LOG = "review.jsonl"
@@ -40,16 +40,15 @@ class Line:
     seen_in: str = ""
 
     def render(self) -> str:
-        # Every part came from a file or a command the agent chose: shown with control characters escaped.
-        return _printable(self._text())
-
-    def _text(self) -> str:
-        basis = f"the runner saw this in session {self.seen_in}; check it before you confirm" if self.seen_in else f"{self.path} says: \"{self.quote}\""
+        # Each part came from a file or a command an agent chose, so each is escaped before the lines are built:
+        # none can add a line of its own, such as a second `rkm confirm`.
+        rid, content, path, quote, seen_in = map(printable, (self.record_id, self.content, self.path, self.quote, self.seen_in))
+        basis = f"the runner saw this in session {seen_in}; check it before you confirm" if seen_in else f"{path} says: \"{quote}\""
         return (
-            f"- {self.record_id}: {self.content}\n"
+            f"- {rid}: {content}\n"
             f"  {basis}\n"
-            f"  rkm confirm {self.record_id}\n"
-            f"  rkm reject {self.record_id} <reason>"
+            f"  rkm confirm {rid}\n"
+            f"  rkm reject {rid} <reason>"
         )
 
     def to_json(self) -> dict[str, Any]:
@@ -61,11 +60,6 @@ class Line:
             "listed_before": self.listed_before,
             **({"seen_in": self.seen_in} if self.seen_in else {}),
         }
-
-
-def _printable(text: str) -> str:
-    """`text` with every character that is not printable, the line break aside, written as its escape."""
-    return "".join(ch if ch == "\n" or ch.isprintable() else ch.encode("unicode_escape").decode("ascii") for ch in text)
 
 
 def log_path(cfg: Config) -> Path:
