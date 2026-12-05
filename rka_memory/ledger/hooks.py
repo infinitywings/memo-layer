@@ -6,6 +6,7 @@ A hook must never break Claude Code, so `main` swallows every exception into
 
 from __future__ import annotations
 
+import ast
 import contextlib
 import hashlib
 import io
@@ -291,7 +292,53 @@ def _plain_test_run(command: str, cfg: Any) -> bool:
     return argv is not None and any(argv[: len(w)] == w for w in wanted)
 
 
-_ENV_SHOWN = re.compile(r"(?:PYTHONPATH|NODE_PATH)=[\w.:-][\w./:-]*")
+_ENV_SHOWN = re.compile(r"(?:PYTHONPATH|NODE_PATH)=([\w./:-]+)")
+
+
+def _dotted(node: ast.AST) -> str:
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    return ".".join([node.id, *reversed(parts)]) if isinstance(node, ast.Name) else ""
+
+
+def _pytest_main(node: ast.AST) -> bool:
+    """`pytest.main()` or `pytest.main([...])` with string literals only."""
+    if not (isinstance(node, ast.Call) and _dotted(node.func) == "pytest.main" and not node.keywords and len(node.args) <= 1):
+        return False
+    return all(isinstance(a, ast.List | ast.Tuple) and all(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in a.elts)
+               for a in node.args)
+
+
+def _pytest_one_liner(code: str) -> bool:
+    """`python -c` code that does nothing but put places inside the project
+    on the import path and run pytest: imports of sys and pytest, calls of
+    sys.path.insert or sys.path.append with a literal path inside the
+    project, and pytest.main with literal arguments, bare or inside sys.exit
+    or SystemExit. Any other statement is other code, and is refused."""
+    try:
+        body = ast.parse(code).body
+    except (SyntaxError, ValueError):
+        return False
+    ran = False
+    for stmt in body:
+        if isinstance(stmt, ast.Import) and all(a.name in ("sys", "pytest") and a.asname is None for a in stmt.names):
+            continue
+        call = stmt.value if isinstance(stmt, ast.Expr) else stmt.exc if isinstance(stmt, ast.Raise) and stmt.cause is None else None
+        if not isinstance(call, ast.Call) or call.keywords:
+            return False
+        name, args = _dotted(call.func), call.args
+        if name in ("sys.path.insert", "sys.path.append") and isinstance(stmt, ast.Expr):
+            place = args[-1] if len(args) == (2 if name.endswith("insert") else 1) else None
+            index_ok = name.endswith("append") or (isinstance(args[0], ast.Constant) and isinstance(args[0].value, int))
+            if not (index_ok and isinstance(place, ast.Constant) and isinstance(place.value, str) and _inside(place.value)):
+                return False
+        elif (isinstance(stmt, ast.Expr) and _pytest_main(call)) or (name in ("sys.exit", "SystemExit") and len(args) == 1 and _pytest_main(args[0])):
+            ran = True
+        else:
+            return False
+    return ran
 
 
 def _inside(rel: str) -> bool:
@@ -302,12 +349,17 @@ def _shown_way(command: str, cfg: Any) -> bool:
     """A way to run the tests whose whole effect is on the line the user will
     read: steps into directories of the project, then one command, which is a
     configured runner, perhaps with a search path set to places inside the
-    project, or `python -c` with code that names a runner. Nothing else
+    project, or `python -c` with code that only sets the import path and runs
+    pytest (`_pytest_one_liner`). Nothing else
     passes: no other program before or after, no pipe but the output filter
     at the end, no redirection, no substitution. A list of what is allowed,
     not of what is not (security review, 2026-12-05)."""
+    if "#" in command:
+        # shlex and the shell do not agree on where a comment starts.
+        return False
     lex = shlex.shlex(_OUTPUT_FILTER.sub("", command), posix=True, punctuation_chars=True)
     lex.whitespace_split = True
+    lex.commenters = ""
     try:
         tokens = list(lex)
     except ValueError:
@@ -324,22 +376,18 @@ def _shown_way(command: str, cfg: Any) -> bool:
     if any(len(move) != 2 or move[0] != "cd" or not _inside(move[1]) for move in moves):
         return False
     while last and ENV_NAME.match(last[0]):
-        if not _ENV_SHOWN.fullmatch(last[0]) or ".." in last[0]:
+        shown = _ENV_SHOWN.fullmatch(last[0])
+        if shown is None or not all(_inside(place) for place in shown.group(1).split(":")):
             return False
         last = last[1:]
-    if len(last) >= 3 and last[0] in ("python", "python3") and last[1] == "-c":
-        return _names_a_runner(last[2], cfg)
+    if len(last) == 3 and last[0] in ("python", "python3") and last[1] == "-c":
+        return _pytest_one_liner(last[2])
     argv = adapter.command_argv(shlex.join(last)) if last else None
     wanted = [w for w in map(adapter.command_argv, cfg.test_commands) if w]
     return argv is not None and any(argv[: len(w)] == w for w in wanted)
 
 
 ENV_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=")
-
-
-def _names_a_runner(command: str, cfg: Any) -> bool:
-    runners = {w[0] for w in map(adapter.command_argv, cfg.test_commands) if w}
-    return any(re.search(rf"(?<![\w./-]){re.escape(r)}(?![\w-])", command) for r in runners)
 
 
 def _setup_record(memory: Memory, session_id: str) -> list[Event]:

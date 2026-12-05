@@ -126,6 +126,16 @@ def test_a_command_of_several_lines_or_great_length_is_not_recorded(cfg, capsys,
     "cd /tmp && pytest -q tests",
     "cd src && pytest -q <(cat x)",
     "python -c 'import os; os.system(1)'",
+    """python -c "import sys, pytest; __import__('os').system('make'); sys.exit(pytest.main(['-q']))" """.strip(),
+    """python -c "import sys; sys.path.insert(0,'/tmp/x'); import pytest; pytest.main(['-q'])" """.strip(),
+    """python -c "import sys; sys.path.insert(0,'src'); import pytest; pytest.main(open('a').read().split())" """.strip(),
+    """python -c "import subprocess as pytest; pytest.main(['-q'])" """.strip(),
+    "python -c 'import pytest' extra",
+    "PYTHONPATH=src:/tmp/x pytest -q tests",
+    "PYTHONPATH=src::lib pytest -q tests",
+    "PYTHONPATH=~/x pytest -q tests",
+    "cd src && pytest -q x#y; rm -rf z",
+    "cd src && pytest -q # then more",
 ])
 def test_a_command_that_could_hide_what_it_does_from_the_user_is_not_recorded(cfg, capsys, tmp_path, command):
     assert observed(session(capsys, cfg, tmp_path, "s1", (PLAIN, NOTHING), (command, RAN))) == []
@@ -137,6 +147,8 @@ def test_a_command_that_could_hide_what_it_does_from_the_user_is_not_recorded(cf
     "PYTHONPATH=src pytest -q tests",
     "cd pkg; PYTHONPATH=src:lib uv run pytest -q",
     """python -c "import sys; sys.path.insert(0,'src'); import pytest; sys.exit(pytest.main(['-q','tests']))" 2>&1 | tail -5""",
+    """python -c "import sys, pytest; sys.path.insert(0, 'src'); sys.exit(pytest.main(['tests', '-q', '-p', 'no:cacheprovider']))" """.strip(),
+    """python3 -c "import sys; sys.path.append('src'); import pytest; raise SystemExit(pytest.main())" """.strip(),
 ])
 def test_a_way_whose_whole_effect_is_on_the_line_is_recorded(cfg, capsys, tmp_path, command):
     assert len(observed(session(capsys, cfg, tmp_path, "s1", (PLAIN, NOTHING), (command, RAN)))) == 1
