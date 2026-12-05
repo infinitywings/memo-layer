@@ -41,6 +41,7 @@ packet:
   # failure, labelled as the memory system's reading. It is the agent's own text reaching the agent
   # outside a trial, so it is off unless you turn it on (docs/E5.md).
   gloss: false
+  status: true
   arms: [gated]               # rotated by calendar day; experiments use [gated, none], and `ungated` is the L1-everything baseline
 
 scope:

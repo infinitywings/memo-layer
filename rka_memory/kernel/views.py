@@ -33,7 +33,7 @@ prefix. Nothing here reads the filesystem: a view depends on the log alone.
 from __future__ import annotations
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from functools import cached_property
 from typing import Any
@@ -79,6 +79,12 @@ SOURCED_HEADER = (
 AMENDMENTS = "### Amendments to the records above"
 UNVALIDATED = "### Not yet validated"
 TRIAL = "### Being tested"
+STATUS_HEADER = (
+    "## State of the user's last check (rka-memory)\n"
+    "When the last session in this project ended, the user's own tests were run on the change and the ones below failed. "
+    "This is the state of that check, not a rule: it stands until those tests pass."
+)
+MAX_STATUS = 12
 RECENT_SESSIONS = 3
 
 
@@ -219,6 +225,8 @@ class View:
     budget_tokens: int = 0
     # The `notepad` arm's notes, delivered whole in place of records.
     notes: str = ""
+    # The runner's sentences for the pinned tests the project's last check failed (docs/DESIGN_V4.md 5a).
+    status: tuple[str, ...] = ()
 
     @property
     def lines(self) -> tuple[Line, ...]:
@@ -235,6 +243,18 @@ class View:
     def _text(self) -> str:
         if self.notes:
             return self.notes
+        return "\n\n".join(block for block in (self._status, self._records) if block)
+
+    @property
+    def _status(self) -> str:
+        if not self.status:
+            return ""
+        shown = self.status[:MAX_STATUS]
+        more = [f"({len(self.status) - len(shown)} more failed.)"] if len(self.status) > len(shown) else []
+        return "\n".join([STATUS_HEADER, *(f"- {said}" for said in shown), *more])
+
+    @property
+    def _records(self) -> str:
         if not self.lines:
             return ""
         if self.sourced:
@@ -268,8 +288,35 @@ class View:
             "omitted": list(self.omitted),
             "ledger_revision": self.ledger_revision,
             "notes": self.notes,
+            "status": list(self.status),
             "hash": self.hash,
         }
+
+
+def status(world: World, cfg: Config, state: State) -> tuple[str, ...]:
+    """The runner's sentences for the pinned tests that the project's last
+    outcome check reported failed, while that is still the state of things:
+    the check is the project's latest, it failed, and each test's file is
+    pinned today with the content the check ran. A check that passes, or the
+    user pinning the file changed, ends it. Nothing here is a record's rung:
+    the words are a pinned test's name and literal, and the event is the
+    runner's own check (docs/E8.md)."""
+    pin = world.pins.get(state.project or "")
+    last = next((c for c in reversed(world.checks)
+                 if c.payload.get("check") == "outcome" and "passed" in c.payload and world.state_of(c).project == state.project), None)
+    if pin is None or last is None or last.payload["passed"] or not last.payload.get("pin"):
+        return ()
+    ran = [p for p in world.pin_history.get(state.project or "", ()) if world.before(p.id, last.id)]
+    result = next((e for e in world.session(last.session_id).events
+                   if e.kind is Kind.TOOL_RESULT and e.actor is Actor.ENV and e.payload.get("tool") == OUTCOME_CHECK
+                   and world.before(last.id, e.id)), None)
+    if not ran or result is None:
+        return ()
+    then, now = ran[-1].payload, pin.payload
+    same = {path: tests for path, tests in (now.get("tests") or {}).items()
+            if (now.get("files") or {}).get(path) == (then.get("files") or {}).get(path)}
+    standing = pins.sentences({"tests": same})
+    return tuple(said for said in result.payload.get("failed") or () if said in standing)
 
 
 def _gloss(rec: RecordState, world: World, labels: Labels, cfg: Config, state: State, taken: set[str]) -> Line | None:
@@ -355,6 +402,7 @@ def packet(
     empty = View(arm, channel, sourced=with_sources, ledger_revision=world.revision, budget_tokens=budget)
     if arm in ("none", "notepad"):
         return empty
+    report = status(world, cfg, state) if cfg.packet_status and channel == "session_start" else ()
     hidden = exclude | superseded(world, labels, cfg, state)
     chosen = [r for r in world.records.values() if r.id not in hidden and valid(labels, r, state, world)]
     if arm == "stated":
@@ -394,7 +442,7 @@ def packet(
     groups += [[r] for r in sorted(unvalidated, key=lambda r: world.position[r.proposed.id])]
     kept: set[str] = set()
     omitted: list[str] = []
-    used = estimate_tokens(SOURCED_HEADER if with_sources else HEADER)
+    used = estimate_tokens(SOURCED_HEADER if with_sources else HEADER) + estimate_tokens(replace(empty, status=report).render())
     for group in groups:
         cost = sum(estimate_tokens(line(r).render()) for r in group)
         if used + cost > budget:
@@ -432,6 +480,7 @@ def packet(
         omitted=tuple(omitted),
         ledger_revision=world.revision,
         budget_tokens=budget,
+        status=report,
     )
 
 

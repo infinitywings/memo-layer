@@ -150,6 +150,8 @@ class World:
     trials: list[Event] = field(default_factory=list)
     # Project -> the user's latest pin of its tests (docs/E5.md).
     pins: dict[str, Event] = field(default_factory=dict)
+    # Project -> every pin, in log order: which one a past check ran.
+    pin_history: dict[str, list[Event]] = field(default_factory=dict)
 
     def replaced_by(self, record_id: str) -> list[Amendment]:
         """The user's revision-mode replacements of a record, oldest first."""
@@ -392,6 +394,7 @@ def _tests_pinned(world: World, ev: Event) -> None:
     project = ev.payload.get("project")
     if isinstance(project, str) and project:
         world.pins[project] = ev
+        world.pin_history.setdefault(project, []).append(ev)
 
 
 _FOLD = {

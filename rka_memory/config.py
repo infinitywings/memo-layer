@@ -157,6 +157,8 @@ class Config:
     prompts_author: str = "auto"
     # Show the miner's reading of a pinned test's failure under its record (docs/E5.md).
     packet_gloss: bool = False
+    # The state of the project's last failed check, at a session's start (docs/DESIGN_V4.md 5a).
+    packet_status: bool = True
     notepad: NotepadConfig = field(default_factory=NotepadConfig)
     # Characters of each event's payload a miner prompt line shows (E2b's
     # R1, docs/E2B.md: 2,000 lets the miner read what the agent read).
@@ -364,6 +366,7 @@ def from_dict(raw: dict[str, Any]) -> Config:
                                  "hooks.background"),
         hooks_guard=_flag(raw.get("hooks", {}).get("guard", True), "hooks.guard"),
         packet_gloss=_flag(raw["packet"].get("gloss", False), "packet.gloss"),
+        packet_status=_flag(raw["packet"].get("status", True), "packet.status"),
         prompts_author=_choice(raw.get("prompts", {}).get("author", "auto"), PROMPT_AUTHORS, "prompts.author"),
         skills_dir=Path(raw["skills"]["dir"]).expanduser(),
         skills_export_files=_flag(raw["skills"].get("export_files", True), "skills.export_files"),
