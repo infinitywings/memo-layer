@@ -1,6 +1,6 @@
-# rka-memory v4: three ways to check a record (proposal)
+# rka-memory v4: records the runner proposes, and a replay trial for working rules (proposal)
 
-Status: a proposal, written 2026-12-04 after E6. Nothing here is built. Section 8 lists the decisions that are the PI's.
+Status: a proposal, written 2026-12-04 after E6. Nothing here is built. Section 8 lists the decisions that are the PI's. D1 was decided on 2026-12-04: no new tier, the user confirms (Section 4).
 
 It follows six experiments (docs/E2.md to docs/E6.md) and a second literature pass on work from June to December 2026 (`research_notes/工作规则记忆 验证方法 新文献/`). The first pass is `reports/智能体记忆 验证门控 相关工作.md`. Everything in docs/DESIGN_V3.md that this document does not change stays.
 
@@ -53,33 +53,32 @@ Status marks: [PR] peer-reviewed and seen on a proceedings page, [WS] workshop, 
 
 ## 3. The rethink
 
-A record is a prediction that a later session will rely on. What matters is how that prediction can be checked, and by whom. There are three ways, and each one fixes what the layer does with the record.
+A record is a prediction that a later session will rely on. What matters is how that prediction can be checked, and by whom.
 
 | Way to check | What it covers | If the record is wrong | Evidence that validates | Delivery |
 |---|---|---|---|---|
-| **Attested** (v3, unchanged) | The user's typed words. Sentences of the user's pinned tests. | The user or the check says so. | A typed confirm, a checked quote, the same sentence in two sessions. | Always, with its source. |
-| **Observed** (new) | What the runner itself saw work in this workspace, such as the command that ran the tests. | The agent finds out at once, at the cost of a few steps. | The runner's own parse of the event. No model text. | Always, as a hint, until the runner sees it fail. |
+| **Attested** (v3, unchanged) | The user's typed words and verdicts. Sentences of the user's pinned tests. | The user or the check says so. | A typed confirm, a checked quote, the same sentence in two sessions. | Always, with its source. |
 | **Tested** (changed) | Everything a model wrote in its own words, working rules included. | Nobody finds out. Outcomes drift, or cost rises. | Outcomes with and without the record. | Not before it is promoted. |
 
-The gate is for what the consuming agent cannot check. v3 applied it to everything a model touched, which charged the second row a toll it does not need and gave the third row an instrument that cannot finish.
+E6 showed a third kind of content: what the agent can check for itself at the cost of a few steps, such as the command that runs the tests. The first draft of this document gave it a tier of its own, delivered as a hint without validation. The PI chose not to (Section 4). v3's first principle stands without an exception: nothing the agent's actions shape validates a record. What changes is who writes such a record and how it reaches the user.
 
-The class is decided by code, as in v3. A record is observed only when the runner rendered its text from events it parsed. It is never observed because a model said so.
+## 4. Records the runner proposes for the user's confirm
 
-## 4. Observed records
+**Decided 2026-12-04 (D1).** No new tier. The runner writes the record, it waits at L1, and the user's typed confirm takes it to L2 as in v3.
 
-**Data shape.** A `record_proposed` event by the runner, like a pinned-test sentence. Its content is rendered from two events of one session: a test invocation that collected nothing or errored, and a later one that ran tests. The text is the two command lines and the counts, nothing else.
+**Why not a tier of unvalidated hints.** E6's ledgers hold three ways the sessions got tablib's tests to run: a `cd` into the source directory before `python -m pytest`, a `python -c` line that edits `sys.path`, and a line added to `pytest.ini`. An allowlist of test-runner commands covers the first only. Covering the others means storing arbitrary code or a file edit, which is the hole v3 closed. The same ledgers hold a miner-written fact that carries an `rm -rf`, and two records noting that a piped test command exits 0 when tests fail. "The agent finds out at once" holds for whether tests run. It does not hold for side effects, and an exit code is not what ran.
+
+**Data shape.** A `record_proposed` event by the runner, like a pinned-test sentence. Its content is rendered from two events of one session: a test invocation that collected nothing or errored, and a later one after which tests ran. The text is the two command lines and the test counts from the runner's own parse of the summary, never the exit code and never a model's words.
 
 **Rules.**
-- Proposed when a session shows that contrast. Delivered from the next session, in the same project, under the header for hints.
-- An eligible command is a configured test runner, with environment variables from a short allowlist and a `cd` into the project. Anything else proposes nothing. A poisoned session must not be able to store an arbitrary command for later sessions to run.
-- The runner never executes the command. It watches. When a later session runs the same line and no test runs, the record goes to L4.
-- The source clause says what was seen and when, and that it was not re-run today.
+- Proposed when a session shows that contrast. It is L1 and is not delivered.
+- It is listed first among the records waiting for the user, with what the runner saw and in which session. `rkm confirm <id>` makes it L2. That is the only route.
+- The runner never executes the command. When a later session runs the same line and no test runs, the runner logs a counter and the record is shown to the user again.
+- Once per project is enough: the record's scope is the project.
 
-**Why this is safe enough.** The content is a command the agent already ran in this workspace. A wrong one costs steps and shows itself. RIKA's split and the path-claim numbers in Section 2 point the same way.
+**What this costs.** Somebody has to be there. An unattended run, such as E6, confirms nothing and keeps paying the steps. And a confirm is only as good as the look the user gave it, which is already true of every confirm in v3.
 
-**What it leaves out on purpose.** Where the code lives, conventions, anything a file says. A passing citation shows that words are in a file, not that they are true (E2's false claim sat in a workspace file). Those stay tested.
-
-**Check.** Rerun E6's tablib sessions with only this record. It should recover most of the three steps that separate gated from notepad. About 100 sessions, about $35.
+**Check.** No experiment is needed for the rule itself, since a confirmed record is v3's L2. The scripted check: on E6's saved tablib ledgers, the runner proposes the record in the first session of at least 4 of 5 rollouts, and proposes nothing in tenacity.
 
 ## 5. Working rules
 
@@ -124,14 +123,14 @@ Live per-record trials stay. They cost nothing measurable in E6 and promoted the
 Each stage ends in a check, and the next starts only if it passes. Predictions are registered before each run.
 
 1. **Replay trial on E6's saved runs, about $40.** Three candidate rules: the one the notepad wrote, a placebo of the same length, and a rule that names one task's fix. Prediction: the first is promoted or leads, the placebo is not promoted, the third fails on held-out tasks. This decides whether 5.2 can tell them apart at all.
-2. **Observed records on tablib, about $35** (Section 4).
+2. **The runner's proposal on E6's saved ledgers, no model** (Section 4's check).
 3. **A longer stream, about $500.** Sixty or more issues from two or three repositories, five rollouts, arms none, v3, v4 and notepad. Measures in the order the literature supports: steps and tokens, the share of delivered records that harm by leave-one-out, then solved tasks as a guard. Power is computed from E6's per-task variance before the stream is fixed.
 
-What v4 would claim if these hold: nothing false reaches the agent, setup knowledge arrives without a toll, and a rule the agent wrote is delivered only after outcomes it did not write have favoured it. Section 2 found no published system with a per-rule outcome test for process rules across repositories.
+What v4 would claim if these hold: nothing false reaches the agent, setup knowledge costs the user one confirm a project, and a rule the agent wrote is delivered only after outcomes it did not write have favoured it. Section 2 found no published system with a per-rule outcome test for process rules across repositories.
 
 ## 8. Decisions for the PI
 
-- **D1.** Build the observed tier, on by default. Recommended: yes, after stage 2.
+- **D1. Decided 2026-12-04.** Setup knowledge the runner saw goes to the user for a typed confirm. No tier of unvalidated hints.
 - **D2.** An unpromoted working rule is withheld (recommended), or delivered with a logged holdback.
 - **D3.** Build the replay trial. It runs the agent unattended on a copy of the user's workspace, inside a sandbox, under a spending cap the user sets. Recommended: yes for SDK use, after stage 1.
 - **D4.** Remove the gloss, the threshold mode and the `half` centre. Recommended: yes.
