@@ -549,6 +549,26 @@ class RecordKind(StrEnum):
 
 
 @dataclass(frozen=True)
+class Observed:
+    """How the tests were got to run, as the runner saw it in one session: a
+    command after which no test ran, and a later one after which `passed`
+    did (docs/DESIGN_V4.md Section 4). The agent chose both commands, so
+    like a file claim the record is the user's only by a typed verdict."""
+
+    session_id: str
+    failed: str
+    worked: str
+    passed: int
+
+    def to_json(self) -> dict[str, Any]:
+        return {"session_id": self.session_id, "failed": self.failed, "worked": self.worked, "passed": self.passed}
+
+    @classmethod
+    def from_json(cls, d: Mapping[str, Any]) -> Observed:
+        return cls(str(d["session_id"]), str(d["failed"]), str(d["worked"]), int(d["passed"]))
+
+
+@dataclass(frozen=True)
 class Step:
     """One procedure step: a tool call whose input contains `match`."""
 
@@ -591,6 +611,13 @@ class RecordSpec:
     cites: tuple[Citation, ...] = ()
     # A file claim: delivered only once the user confirms or amends it.
     claimed_by: FileClaim | None = None
+    # What the runner saw get the tests to run: delivered only once the user confirms it.
+    observed: Observed | None = None
+
+    @property
+    def awaits_user(self) -> bool:
+        """Only the user's typed verdict validates the record, and no agent sees it before."""
+        return self.claimed_by is not None or self.observed is not None
 
     @property
     def dependencies(self) -> tuple[str, ...]:
@@ -624,6 +651,8 @@ class RecordSpec:
             out["cites"] = [c.to_json() for c in self.cites]
         if self.claimed_by:
             out["claimed_by"] = self.claimed_by.to_json()
+        if self.observed:
+            out["observed"] = self.observed.to_json()
         return out
 
     @classmethod
@@ -646,4 +675,5 @@ class RecordSpec:
             reason=str(d.get("reason") or ""),
             cites=tuple(Citation.from_json(c) for c in d.get("cites") or () if isinstance(c, Mapping) and c.get("path") and c.get("quote")),
             claimed_by=FileClaim.from_json(c) if isinstance(c := d.get("claimed_by"), Mapping) and c.get("path") and c.get("quote") else None,
+            observed=Observed.from_json(o) if isinstance(o := d.get("observed"), Mapping) and o.get("worked") else None,
         )

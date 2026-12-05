@@ -6,7 +6,7 @@ from dataclasses import replace
 from ledger_builder import Ledger, attested
 
 from rka_memory import cli, review
-from rka_memory.domain import FileClaim, RecordKind
+from rka_memory.domain import FileClaim, Observed, RecordKind
 from rka_memory.world import project
 
 UV = {"project": "/p/app", "toolchain": "uv", "task_class": "coding", "model_id": "m1", "user_context": "default"}
@@ -87,3 +87,12 @@ def test_the_cli_says_review_is_off(memory, capsys, monkeypatch):
     assert cli.main(["review"]) == 0
     captured = capsys.readouterr()
     assert (captured.out, "review is off" in captured.err) == ("", True)
+
+
+def test_what_the_runner_saw_is_listed_before_file_claims(memory):
+    lg = setup(memory)
+    seen = Observed("s1", "pytest -q", "cd src && pytest -q", 12)
+    lg.propose("s1", "r_setup", kind=RecordKind.FACT, content="how the tests ran", observed=seen)
+    lines = review.take(project(lg.events), memory.cfg)
+    assert ids(lines) == ["r_setup", "r_a"]
+    assert "the runner saw this in session s1" in lines[0].render() and "HANDOFF.md says" in lines[1].render()

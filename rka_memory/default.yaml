@@ -53,6 +53,7 @@ signals:
   repeat_threshold: 0.8       # prompt similarity that counts as user_repeat
   repeat_lookback_sessions: 50
   dedup_threshold: 0.75       # candidate similarity that merges into an existing record
+  setup_records: true
   test_commands: [pytest, "uv run pytest", "npm test", "pnpm test", "yarn test", "cargo test", "go test", "make test", "bun test", vitest, jest]
   payload_max_chars: 2000
 

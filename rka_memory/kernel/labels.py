@@ -146,8 +146,8 @@ def _affirmations(rec: RecordState, world: World, cfg: Config) -> list[Grounding
     the label read this one list, so they cannot disagree about whether the
     user affirmed the record after withdrawing it."""
     found = [g for g in counted(rec, world, cfg, Polarity.SUPPORT) if affirmation(g) and inside(rec.scope, g)]
-    if rec.spec.claimed_by is not None:
-        # A file claim is the user's only by a verdict typed on it (docs/E2C.md, R3).
+    if rec.spec.awaits_user:
+        # A file claim, or what the runner saw, is the user's only by a verdict typed on it (docs/E2C.md, R3).
         found = [g for g in found if g.event.kind in TYPED_AFFIRMATIONS]
     return found
 
@@ -330,7 +330,7 @@ def _withhold_pending_restrictions(world: World, labels: Labels, held: dict[str,
     pending: dict[str, list[str]] = {}
     for rec in world.records.values():
         lab = labels.by_id[rec.id]
-        if rec.proposed.kind is not Kind.RECORD_PROPOSED or lab.rung is not Rung.L1 or rec.spec.claimed_by is not None:
+        if rec.proposed.kind is not Kind.RECORD_PROPOSED or lab.rung is not Rung.L1 or rec.spec.awaits_user:
             continue
         cited = {world.events[e].session_id for e in lab.support}
         for target in rec.spec.refines:
@@ -444,10 +444,11 @@ def _label_one(
         since = min(world.position[g.event.id] for g in affirmations if world.position[g.event.id] > fall)
         if fall < 0 and threshold is not None:
             since = min(since, threshold)
-    elif rec.spec.claimed_by is not None:
+    elif rec.spec.awaits_user:
         # A file claim reaches L2 only by the user's word: no check, support
-        # or trial validates what a file asserts (docs/E2C.md, R3).
-        why = "file claim: needs the user's confirm"
+        # or trial validates what a file asserts (docs/E2C.md, R3). The same
+        # holds for commands the runner saw the agent run (DESIGN_V4 Section 4).
+        why = "file claim: needs the user's confirm" if rec.spec.claimed_by is not None else "seen by the runner: needs the user's confirm"
     elif threshold is not None:
         l2, since = True, threshold
         why = "the user's check printed its words in two sessions" if attested else "independent grounding in enough distinct sessions"

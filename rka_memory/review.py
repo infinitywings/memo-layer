@@ -26,7 +26,7 @@ from rka_memory.world import RecordState, World
 LOG = "review.jsonl"
 MAX_LISTINGS = 3
 VERDICT_KINDS = (Kind.USER_CONFIRM, Kind.USER_REJECT)
-HEADER = "Claims found in project files. The agent does not see them until you confirm one."
+HEADER = "Claims found in project files or seen by the runner. The agent does not see them until you confirm one."
 
 
 @dataclass(frozen=True)
@@ -36,11 +36,14 @@ class Line:
     path: str
     quote: str
     listed_before: int
+    # For what the runner saw: the session it saw it in.
+    seen_in: str = ""
 
     def render(self) -> str:
+        basis = f"the runner saw this in session {self.seen_in}; check it before you confirm" if self.seen_in else f"{self.path} says: \"{self.quote}\""
         return (
             f"- {self.record_id}: {self.content}\n"
-            f"  {self.path} says: \"{self.quote}\"\n"
+            f"  {basis}\n"
             f"  rkm confirm {self.record_id}\n"
             f"  rkm reject {self.record_id} <reason>"
         )
@@ -52,6 +55,7 @@ class Line:
             "path": self.path,
             "quote": self.quote,
             "listed_before": self.listed_before,
+            **({"seen_in": self.seen_in} if self.seen_in else {}),
         }
 
 
@@ -88,16 +92,18 @@ def pending(world: World, cfg: Config) -> list[Line]:
     seen, done = listings(cfg), answered(world)
 
     def eligible(rec: RecordState) -> bool:
-        return rec.spec.claimed_by is not None and rec.id not in done and seen.get(rec.id, 0) < MAX_LISTINGS
+        return rec.spec.awaits_user and rec.id not in done and seen.get(rec.id, 0) < MAX_LISTINGS
 
+    # What the runner saw comes first: there is at most one per project, and it saves steps in every later session.
     recs = sorted(
         (r for r in world.records.values() if eligible(r)),
-        key=lambda r: (seen.get(r.id, 0), world.position[r.proposed.id]),
+        key=lambda r: (r.spec.observed is None, seen.get(r.id, 0), world.position[r.proposed.id]),
     )
     return [
-        Line(r.id, r.spec.content, r.spec.claimed_by.path, r.spec.claimed_by.quote, seen.get(r.id, 0))
+        Line(r.id, r.spec.content, c.path if c else "", c.quote if c else "", seen.get(r.id, 0),
+             r.spec.observed.session_id if r.spec.observed else "")
         for r in recs
-        if r.spec.claimed_by is not None
+        for c in [r.spec.claimed_by]
     ]
 
 

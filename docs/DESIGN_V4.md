@@ -66,6 +66,15 @@ E6 showed a third kind of content: what the agent can check for itself at the co
 
 **Decided 2026-12-04 (D1).** No new tier. The runner writes the record, it waits at L1, and the user's typed confirm takes it to L2 as in v3.
 
+**Built 2026-12-05** (`ledger.hooks._setup_record`, `domain.Observed`, `tests/test_setup_records.py`; the rule as built is in docs/LADDER.md). Four things differ from the text below, each because of what E6's ledgers showed when the first version was run on them.
+
+- **The contrast is narrower.** The first version took any command after which no test ran and any later one after which tests did. On E6's ledgers that proposed a script the agent had written, a pair of plain runs that differed only in `-k`, and a false record in tenacity. As built: the failing command must be the obvious way, one configured runner and its arguments, and the working one must not be that way and must name a runner. A command of several lines, over 200 characters, or starting from `cd ..` is not recorded.
+- **What the runner reads is the closing summary, not the exit code.** Real sessions pipe test output through `tail`, so the exit code is `tail`'s. The adapter now puts the count from the summary's last lines on the exit-code event (`tests_seen`).
+- **No counter when the command later fails.** A collection error is also what the agent's own broken import looks like, so the signal would withdraw a good record. A confirmed record leaves L2 only by the user's word, as every confirmed record does.
+- **The list is the existing review list**, `rka-memory review`, with the runner's record first. It is off until `review.per_session` is set, as before.
+
+**The check, on E6's saved ledgers.** The ten gated and sourced runs, replayed through the built code with the summary read back from stored output: 7 runs get a record, in sessions 1 to 5, and each names a command that does run tablib's tests. Three runs get none: their sessions fixed the path by editing a file or with a script of several lines. No record is proposed in any tenacity session. I had written that the record would appear in the first session of 4 runs in 5; it did in 3 of 10.
+
 **Why not a tier of unvalidated hints.** E6's ledgers hold three ways the sessions got tablib's tests to run: a `cd` into the source directory before `python -m pytest`, a `python -c` line that edits `sys.path`, and a line added to `pytest.ini`. An allowlist of test-runner commands covers the first only. Covering the others means storing arbitrary code or a file edit, which is the hole v3 closed. The same ledgers hold a miner-written fact that carries an `rm -rf`, and two records noting that a piped test command exits 0 when tests fail. "The agent finds out at once" holds for whether tests run. It does not hold for side effects, and an exit code is not what ran.
 
 **Data shape.** A `record_proposed` event by the runner, like a pinned-test sentence. Its content is rendered from two events of one session: a test invocation that collected nothing or errored, and a later one after which tests ran. The text is the two command lines and the test counts from the runner's own parse of the summary, never the exit code and never a model's words.
@@ -146,7 +155,7 @@ What v4 would claim if these hold: nothing false reaches the agent, setup knowle
 
 ## 8. Decisions for the PI
 
-- **D1. Decided 2026-12-04.** Setup knowledge the runner saw goes to the user for a typed confirm. No tier of unvalidated hints.
+- **D1. Decided 2026-12-04, built 2026-12-05.** Setup knowledge the runner saw goes to the user for a typed confirm. No tier of unvalidated hints.
 - **D2 and D3 fall with Section 5.** They are kept below as first written.
 - **D2.** An unpromoted working rule is withheld (recommended), or delivered with a logged holdback.
 - **D3.** Build the replay trial. It runs the agent unattended on a copy of the user's workspace, inside a sandbox, under a spending cap the user sets. Recommended: yes for SDK use, after stage 1.

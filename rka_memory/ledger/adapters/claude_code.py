@@ -157,6 +157,23 @@ def tests_ran(output: str) -> bool:
     return NO_TESTS.search(tail) is None and TESTS_RAN.search(tail) is not None
 
 
+NOTHING_RAN = re.compile(r"Interrupted: \d+ errors? during collection|\[no test files\]|\[no tests to run\]|no tests ran|\b0 passed\b", re.IGNORECASE)
+PASSED = re.compile(r"\b([1-9]\d*) (?:tests? )?passed\b", re.IGNORECASE)
+
+
+def summary_count(output: str) -> int | None:
+    """What a command's closing lines say of a test run, whatever the command
+    was: how many tests passed, 0 when the runner says none ran, None when
+    they are no test summary. Unlike a test result this grounds nothing: the
+    agent chose the command and can print anything. It is what the runner
+    reads to notice how the tests were got to run (docs/DESIGN_V4.md Section 4)."""
+    tail = "\n".join([line for line in output.splitlines() if line.strip()][-SUMMARY_LINES:])
+    if NOTHING_RAN.search(tail):
+        return 0
+    match = PASSED.search(tail)
+    return int(match.group(1)) if match else None
+
+
 # Runners whose positional arguments select tests. For the others (make and the
 # package-script runners) a positional is a target or a variable override
 # such as `make test PYTEST=true`, so none is allowed.
@@ -418,7 +435,8 @@ def tool_events(
         code = _exit_code(use)
         if code is not None:
             outcome = {"command": _clip(use.command, cfg), "tool_use_id": use.tool_use_id}
-            events.append(use.event(Kind.EXIT_CODE, Actor.TOOL, {**outcome, "code": code}, state_hash))
+            seen = summary_count(_raw_output(use))
+            events.append(use.event(Kind.EXIT_CODE, Actor.TOOL, {**outcome, "code": code, **({} if seen is None else {"tests_seen": seen})}, state_hash))
             if is_test_command(use.command, cfg) and (code != 0 or tests_ran(_raw_output(use))):
                 events.append(use.event(Kind.TEST_RESULT, Actor.TOOL, {**outcome, "passed": code == 0}, state_hash))
     path = written_path(use.tool, use.tool_input, payload.get("cwd"))

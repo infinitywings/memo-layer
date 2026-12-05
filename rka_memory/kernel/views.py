@@ -333,7 +333,7 @@ def _gloss(rec: RecordState, world: World, labels: Labels, cfg: Config, state: S
     for other in sorted(world.records.values(), key=lambda r: world.position[r.proposed.id]):
         if other.id in taken or other.proposed.actor is not Actor.MODEL or labels.rung(other.id) is not Rung.L1:
             continue
-        if other.spec.claimed_by is not None or not other.scope.covers(state):
+        if other.spec.awaits_user or not other.scope.covers(state):
             continue
         cited = (world.events.get(link.event_id) for link in other.links if link.polarity is Polarity.SUPPORT)
         if any(ev is not None and integrity(ev) is Integrity.CHECK and said in (ev.payload.get("failed") or ()) for ev in cited):
@@ -416,8 +416,8 @@ def packet(
         unvalidated = [
             r for r in world.records.values()
             if labels.rung(r.id) is Rung.L1 and r.id not in hidden and r.scope.covers(state)
-            # A file claim reaches no agent before the user confirms it.
-            and r.spec.claimed_by is None
+            # A file claim, or what the runner saw, reaches no agent before the user confirms it.
+            and not r.spec.awaits_user
         ]
 
     def line(r: RecordState) -> Line:

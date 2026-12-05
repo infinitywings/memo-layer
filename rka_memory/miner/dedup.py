@@ -32,7 +32,7 @@ def find_duplicate(
     """
     best: tuple[float, int, RecordState] | None = None
     for rec in world.records.values():
-        if rec.spec.kind is not kind or (rec.spec.claimed_by is not None) != file_claim or not rec.scope.covers(state):
+        if rec.spec.observed is not None or rec.spec.kind is not kind or (rec.spec.claimed_by is not None) != file_claim or not rec.scope.covers(state):
             continue
         score = similarity(content, rec.spec.content)
         if score < threshold:

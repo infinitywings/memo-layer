@@ -24,7 +24,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Mapping
 
-from rka_memory import commands, notepad
+from rka_memory import commands, notepad, review
 from rka_memory.commands import CommandError
 from rka_memory.domain import (
     Actor,
@@ -32,6 +32,7 @@ from rka_memory.domain import (
     FieldConstraint,
     Integrity,
     Kind,
+    Observed,
     RecordKind,
     RecordSpec,
     Scope,
@@ -276,6 +277,73 @@ def _check_record(memory: Memory, session_id: str, outcome: list[Event]) -> list
     return new
 
 
+SETUP_COMMAND_CHARS = 200
+_CD_PROJECT = re.compile(r"^cd \.\s*(?:;|&&)\s*")
+_OUTPUT_FILTER = re.compile(r"(?:\s*2>&1)?(?:\s*\|\s*(?:tail|head|grep)\b[^|;&]*)*\s*$")
+
+
+def _plain_test_run(command: str, cfg: Any) -> bool:
+    """The obvious way to run the tests: one configured runner and its
+    arguments, whatever they are, perhaps from the project's root and with
+    its output cut down."""
+    argv = adapter.command_argv(_OUTPUT_FILTER.sub("", _CD_PROJECT.sub("", command)))
+    wanted = [w for w in map(adapter.command_argv, cfg.test_commands) if w]
+    return argv is not None and any(argv[: len(w)] == w for w in wanted)
+
+
+def _names_a_runner(command: str, cfg: Any) -> bool:
+    runners = {w[0] for w in map(adapter.command_argv, cfg.test_commands) if w}
+    return any(re.search(rf"(?<![\w./-]){re.escape(r)}(?![\w-])", command) for r in runners)
+
+
+def _setup_record(memory: Memory, session_id: str) -> list[Event]:
+    """docs/DESIGN_V4.md Section 4: when the obvious way to run the tests
+    ran none in a session, and a later command that is not that way and names
+    a test runner ran them, the runner proposes the pair as a record, in a
+    fixed sentence around the two commands. Two plain runs that differ in
+    their arguments say nothing: whatever changed between them was not the
+    command. The agent chose both commands, so the record waits for the
+    user's typed confirm and reaches no agent before. One waits at a time in
+    a project."""
+    world = memory.world()
+    project = memory.session_state(session_id).project
+    if not memory.cfg.setup_records or not project:
+        return []
+
+    def shown(command: str) -> str | None:
+        for root in {project, os.path.realpath(project)}:
+            command = command.replace(root, ".")
+        command = command.strip()
+        # One line, short, and not stepping out of wherever the shell stood: `cd ..` means nothing from the project's root.
+        fits = command and "\n" not in command and "`" not in command and len(command) <= SETUP_COMMAND_CHARS
+        return command if fits and not re.search(r"\bcd\s+\.\.(?:/|\s|$)", command) else None
+
+    runs = [(e, shown(str(e.payload.get("command") or ""))) for e in world.session(session_id).events
+            if e.kind is Kind.EXIT_CODE and isinstance(e.payload.get("tests_seen"), int)]
+    cfg = memory.cfg
+    failed = next((i for i, (e, text) in enumerate(runs) if text and e.payload["tests_seen"] == 0 and _plain_test_run(text, cfg)), None)
+    if failed is None:
+        return []
+    worked = next(((e, text) for e, text in runs[failed + 1 :]
+                   if text and e.payload["tests_seen"] > 0 and e.payload.get("code") == 0
+                   and not _plain_test_run(text, cfg) and _names_a_runner(text, cfg)), None)
+    if worked is None:
+        return []
+    waiting = review.answered(world)
+    if any(r.spec.observed is not None and r.id not in waiting and r.scope.covers(memory.session_state(session_id))
+           for r in world.records.values()):
+        return []
+    seen = Observed(session_id, runs[failed][1], worked[1], worked[0].payload["tests_seen"])
+    rid = derived_id("r", "setup", project, seen.worked)
+    if rid in world.records:
+        return []
+    content = f"In this project `{seen.failed}` ran no tests, and `{seen.worked}` ran them ({seen.passed} passed)."
+    spec = RecordSpec(rid, RecordKind.FACT, content, Scope(project=FieldConstraint(frozenset({project}))), observed=seen)
+    link = {"record_id": rid, "event_id": worked[0].id, "polarity": "support", "reason": "the runner saw tests run after it"}
+    return [Event.new(Kind.RECORD_PROPOSED, Actor.RUNNER, session_id, spec.to_json()),
+            Event.new(Kind.EVIDENCE_LINKED, Actor.RUNNER, session_id, link)]
+
+
 def _rkm_command(memory: Memory, session_id: str, prompt: str) -> Output:
     try:
         return _block(commands.run(memory, prompt, session_id))
@@ -518,7 +586,7 @@ def on_session_end(memory: Memory, payload: Mapping[str, Any]) -> Output:
     rerun = [_isolation_check(memory, sid, end)] if end and end.payload.get("isolation") == "due" else []
     memory.append(*rerun)
     outcome = _outcome_check(memory, sid)
-    memory.append(*outcome, *_check_record(memory, sid, outcome), adapter.session_end_event(payload, usage))
+    memory.append(*outcome, *_check_record(memory, sid, outcome), *_setup_record(memory, sid), adapter.session_end_event(payload, usage))
     shutil.rmtree(_pending(memory, sid), ignore_errors=True)
     sync = memory.cfg.sync_on_session_end and bool(memory.cfg.core_project_id)
     if memory.cfg.hooks_background == "spawn":

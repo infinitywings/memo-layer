@@ -159,6 +159,8 @@ class Config:
     packet_gloss: bool = False
     # The state of the project's last failed check, at a session's start (docs/DESIGN_V4.md 5a).
     packet_status: bool = True
+    # The runner proposes how the tests were got to run, for the user's confirm (docs/DESIGN_V4.md Section 4).
+    setup_records: bool = True
     notepad: NotepadConfig = field(default_factory=NotepadConfig)
     # Characters of each event's payload a miner prompt line shows (E2b's
     # R1, docs/E2B.md: 2,000 lets the miner read what the agent read).
@@ -353,6 +355,7 @@ def from_dict(raw: dict[str, Any]) -> Config:
         repeat_lookback_sessions=int(raw["signals"].get("repeat_lookback_sessions", 50)),
         dedup_threshold=float(raw["signals"]["dedup_threshold"]),
         test_commands=tuple(raw["signals"]["test_commands"]),
+        setup_records=_flag(raw["signals"].get("setup_records", True), "signals.setup_records"),
         payload_max_chars=int(raw["signals"].get("payload_max_chars", 2000)),
         miner_backend=raw["miner"]["backend"],
         miner_model=raw["miner"].get("model") or None,
