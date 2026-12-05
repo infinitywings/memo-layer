@@ -1,6 +1,6 @@
 # rka-memory v4: records the runner proposes, and a replay trial for working rules (proposal)
 
-Status: a proposal, written 2026-12-04 after E6. Nothing here is built. Section 8 lists the decisions that are the PI's. D1 was decided on 2026-12-04: no new tier, the user confirms (Section 4).
+Status: a proposal, written 2026-12-04 after E6. Nothing here is built. Section 8 lists the decisions that are the PI's. D1 was decided on 2026-12-04: no new tier, the user confirms (Section 4). Section 5 was withdrawn the same day after E7.
 
 It follows six experiments (docs/E2.md to docs/E6.md) and a second literature pass on work from June to December 2026 (`research_notes/工作规则记忆 验证方法 新文献/`). The first pass is `reports/智能体记忆 验证门控 相关工作.md`. Everything in docs/DESIGN_V3.md that this document does not change stays.
 
@@ -80,7 +80,9 @@ E6 showed a third kind of content: what the agent can check for itself at the co
 
 **Check.** No experiment is needed for the rule itself, since a confirmed record is v3's L2. The scripted check: on E6's saved tablib ledgers, the runner proposes the record in the first session of at least 4 of 5 rollouts, and proposes nothing in tenacity.
 
-## 5. Working rules
+## 5. Working rules (withdrawn 2026-12-04)
+
+**Withdrawn.** docs/E7.md tested the parts of E6's notes one at a time. The task was solved by a memo of the agent's own solution to a sibling task, 5 of 5 alone, and never by the process lesson, 0 of 10. The registered decision rule withdraws this section. It is kept below as written, for the record. E7 also showed why 5.2 needs its held-out condition: on the tasks a note was written from, two notes would have been promoted.
 
 A working rule says how to work: finish every variant before stopping, reproduce before editing. It makes no claim about the world that a file or a test could show false. Its risks are cost and misuse on tasks it does not fit.
 
@@ -131,7 +133,9 @@ What v4 would claim if these hold: nothing false reaches the agent, setup knowle
 ## 8. Decisions for the PI
 
 - **D1. Decided 2026-12-04.** Setup knowledge the runner saw goes to the user for a typed confirm. No tier of unvalidated hints.
+- **D2 and D3 fall with Section 5.** They are kept below as first written.
 - **D2.** An unpromoted working rule is withheld (recommended), or delivered with a logged holdback.
 - **D3.** Build the replay trial. It runs the agent unattended on a copy of the user's workspace, inside a sandbox, under a spending cap the user sets. Recommended: yes for SDK use, after stage 1.
 - **D4.** Remove the gloss, the threshold mode and the `half` centre. Recommended: yes.
-- **D5.** Run stage 1 now. Recommended: yes. It is cheap and can stop the rest.
+- **D5. Done.** Stage 1 ran as docs/E7.md and stopped Section 5.
+- **D6, new.** Whether to keep a record of a change that passed the user's tests, given that a real repository already holds the change.
