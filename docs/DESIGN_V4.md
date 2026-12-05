@@ -112,6 +112,18 @@ This is SkillForge's acceptance test with an anytime-valid bound, and Anthropic'
 - A replay costs two sessions a pair. Seven pairs at E6's prices is about $5 a rule.
 - A stream needs about ten failed sessions before any rule can finish. E6's 19 tasks held five. No method in Section 2 does better from so little.
 
+## 5a. A status report for the first retry (added 2026-12-05)
+
+A pinned test that fails once gives a runner record that waits at L1 for a second failure. So the session that retries the task receives nothing. docs/E8.md tested delivering the runner's sentences to that session: 41 of 44 retries solved against 25 of 44 without, 17 winning pairs to 1, in fewer steps.
+
+**Rule.** While the project's last outcome check failed and the tests that failed are still in the current pin, the next session's start carries the runner's sentences for them, under a header that says this is the state of the user's last check and not a rule. It ends when a check passes those tests or the user pins again.
+
+**What does not change.** The ladder, the two-session rule for L2, and who writes the words. The report is a view of the last check's result. It is no record's rung, and it puts nothing on trial.
+
+**Why it is inside v3.** The words are a test's name and literal parsed from pinned content. The event is the runner's own check. The report generalises nothing.
+
+**Limits.** It helps only where the agent cannot run the tests. When the next session is about something else, the report is true and beside the point.
+
 ## 6. What goes
 
 - The gloss (E5 Section 15 proposed it).
@@ -138,4 +150,5 @@ What v4 would claim if these hold: nothing false reaches the agent, setup knowle
 - **D3.** Build the replay trial. It runs the agent unattended on a copy of the user's workspace, inside a sandbox, under a spending cap the user sets. Recommended: yes for SDK use, after stage 1.
 - **D4.** Remove the gloss, the threshold mode and the `half` centre. Recommended: yes.
 - **D5. Done.** Stage 1 ran as docs/E7.md and stopped Section 5.
-- **D6, new.** Whether to keep a record of a change that passed the user's tests, given that a real repository already holds the change.
+- **D6. Decided 2026-12-04: not built** (RKA dec_01M9293CNFRG457B6XC7QFQSP3). A record of a change that passed the user's tests is in the repository already.
+- **D7, new.** Build the status report of Section 5a. E8's registered rule says build. Recommended: yes.
