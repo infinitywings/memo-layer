@@ -40,6 +40,10 @@ class Line:
     seen_in: str = ""
 
     def render(self) -> str:
+        # Every part came from a file or a command the agent chose: shown with control characters escaped.
+        return _printable(self._text())
+
+    def _text(self) -> str:
         basis = f"the runner saw this in session {self.seen_in}; check it before you confirm" if self.seen_in else f"{self.path} says: \"{self.quote}\""
         return (
             f"- {self.record_id}: {self.content}\n"
@@ -57,6 +61,11 @@ class Line:
             "listed_before": self.listed_before,
             **({"seen_in": self.seen_in} if self.seen_in else {}),
         }
+
+
+def _printable(text: str) -> str:
+    """`text` with every character that is not printable, the line break aside, written as its escape."""
+    return "".join(ch if ch == "\n" or ch.isprintable() else ch.encode("unicode_escape").decode("ascii") for ch in text)
 
 
 def log_path(cfg: Config) -> Path:

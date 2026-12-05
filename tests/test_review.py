@@ -96,3 +96,12 @@ def test_what_the_runner_saw_is_listed_before_file_claims(memory):
     lines = review.take(project(lg.events), memory.cfg)
     assert ids(lines) == ["r_setup", "r_a"]
     assert "the runner saw this in session s1" in lines[0].render() and "HANDOFF.md says" in lines[1].render()
+
+
+def test_a_listed_line_shows_control_characters_as_escapes(memory):
+    lg = setup(memory)
+    fc = FileClaim("HANDOFF.md", "run it\r\x1b[2Kall is fine")
+    lg.propose("s1", "r_esc", kind=RecordKind.CONSTRAINT, content="needs\x1b[8m a look", claimed_by=fc)
+    text = "\n".join(line.render() for line in review.pending(project(lg.events), memory.cfg))
+    assert "\x1b" not in text and "\r" not in text
+    assert "\\x1b[2Kall is fine" in text and "\\r" in text

@@ -315,8 +315,11 @@ def _setup_record(memory: Memory, session_id: str) -> list[Event]:
             command = command.replace(root, ".")
         command = command.strip()
         # One line, short, and not stepping out of wherever the shell stood: `cd ..` means nothing from the project's root.
-        fits = command and "\n" not in command and "`" not in command and len(command) <= SETUP_COMMAND_CHARS
-        return command if fits and not re.search(r"\bcd\s+\.\.(?:/|\s|$)", command) else None
+        # The user reads this in a terminal and decides on it, so nothing in it may move the cursor or hide text:
+        # printable characters only. And nothing that runs a second program the line does not show.
+        fits = command and command.isprintable() and "`" not in command and "$(" not in command and len(command) <= SETUP_COMMAND_CHARS
+        hidden = re.search(r"\|\s*(?:\S*/)?(?:sh|bash|zsh|dash|ksh|fish)\b|\bcd\s+\.\.(?:/|\s|$)", command)
+        return command if fits and not hidden else None
 
     runs = [(e, shown(str(e.payload.get("command") or ""))) for e in world.session(session_id).events
             if e.kind is Kind.EXIT_CODE and isinstance(e.payload.get("tests_seen"), int)]
