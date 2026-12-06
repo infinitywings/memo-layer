@@ -159,7 +159,7 @@ What v4 would claim if these hold: nothing false reaches the agent, setup knowle
 - **D2 and D3 fall with Section 5.** They are kept below as first written.
 - **D2.** An unpromoted working rule is withheld (recommended), or delivered with a logged holdback.
 - **D3.** Build the replay trial. It runs the agent unattended on a copy of the user's workspace, inside a sandbox, under a spending cap the user sets. Recommended: yes for SDK use, after stage 1.
-- **D4. Partly done 2026-12-05.** The gloss and the `half` centre are removed. The threshold mode stands until the PI decides on the rewrite of the tests that run under it (Section 6).
+- **D4. Partly done 2026-12-05.** The gloss and the `half` centre are removed. The threshold mode stays, by the PI's decision of 2026-12-05 (RKA dec_01M94P98FJ9S49KSK5A4PTFZVA): removing it waits for a separate rewrite of the tests that run under it (Section 6).
 - **D5. Done.** Stage 1 ran as docs/E7.md and stopped Section 5.
 - **D6. Decided 2026-12-04: not built** (RKA dec_01M9293CNFRG457B6XC7QFQSP3). A record of a change that passed the user's tests is in the repository already.
 - **D7. Decided and built 2026-12-05** (RKA dec_01M93GCPEHPYH86E008KXG3Y0R). The status report of Section 5a.
