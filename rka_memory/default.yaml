@@ -40,7 +40,6 @@ packet:
   # Under a validated record of a pinned test's failure, also show one note the miner wrote about that
   # failure, labelled as the memory system's reading. It is the agent's own text reaching the agent
   # outside a trial, so it is off unless you turn it on (docs/E5.md).
-  gloss: false
   status: true
   arms: [gated]               # rotated by calendar day; experiments use [gated, none], and `ungated` is the L1-everything baseline
 
@@ -86,10 +85,8 @@ trials:                       # randomized trials for prescriptive records (DESI
   hold_below: 0.1             # on hold while P(treated does better) is at most this
   q_hold: 0.1                 # chance of delivery while on hold
   cluster_similarity: 0.5     # records on trial this alike (token Jaccard), or linked, share one coin
-  # running: an outcome counts from the pass rate of the trial's earlier sessions, which keeps a run of lucky coins
-  # from promoting a record when nearly every session passes (docs/E5.md Section 16; the PI's default since 2026-11-28).
-  # half: it counts from 1/2, the rule first registered, kept for comparison.
-  centre: running
+  # An outcome counts from the pass rate of the trial's earlier sessions, which keeps a run of lucky coins from
+  # promoting a record when nearly every session passes (docs/E5.md Section 16).
 
 checks:                       # when a session's test results are weak (DESIGN_V2 5.1 rule 2, 8.1; refined by the PI)
   # Test files, by name. Changing or removing existing tests makes them weak; adding new tests does not.

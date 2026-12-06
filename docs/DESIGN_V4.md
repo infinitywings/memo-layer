@@ -137,9 +137,9 @@ A pinned test that fails once gives a runner record that waits at L1 for a secon
 
 ## 6. What goes
 
-- The gloss (E5 Section 15 proposed it).
-- `gate.validation: threshold`. v3 kept it until v3 had run live, which it now has, in E2 to E6.
-- `trials.centre: half`.
+- The gloss (E5 Section 15 proposed it). **Removed 2026-12-05**: `packet.gloss`, the view code and its test. E5's harness no longer has the `pinned-gloss` arm; its analysis still reads the saved runs.
+- `trials.centre: half`. **Removed 2026-12-05.** An outcome always counts from the trial's running pass rate. A config that still asks for `half` is refused with a message, so no trial changes rule silently. Three tests that compared the two rules now state the running rule alone; the test that tied the kernel to E0d's closed form went with the rule it pinned.
+- `gate.validation: threshold`. v3 kept it until v3 had run live, which it now has, in E2 to E6. **Not removed yet.** It is the configuration the test suite runs under by default: with it gone, 94 of 645 tests fail, and 25 workload scenarios and streams name it. Some of those tests are about rules only that mode has. Most use it as the quick way to get a record to L2 while they test something else, and each of those must be rewritten to use a confirm. That is its own piece of work, and the PI's call.
 
 Live per-record trials stay. They cost nothing measurable in E6 and promoted the right records in E5, where one requirement recurs in every session.
 
@@ -159,7 +159,7 @@ What v4 would claim if these hold: nothing false reaches the agent, setup knowle
 - **D2 and D3 fall with Section 5.** They are kept below as first written.
 - **D2.** An unpromoted working rule is withheld (recommended), or delivered with a logged holdback.
 - **D3.** Build the replay trial. It runs the agent unattended on a copy of the user's workspace, inside a sandbox, under a spending cap the user sets. Recommended: yes for SDK use, after stage 1.
-- **D4.** Remove the gloss, the threshold mode and the `half` centre. Recommended: yes.
+- **D4. Partly done 2026-12-05.** The gloss and the `half` centre are removed. The threshold mode stands until the PI decides on the rewrite of the tests that run under it (Section 6).
 - **D5. Done.** Stage 1 ran as docs/E7.md and stopped Section 5.
 - **D6. Decided 2026-12-04: not built** (RKA dec_01M9293CNFRG457B6XC7QFQSP3). A record of a change that passed the user's tests is in the repository already.
 - **D7. Decided and built 2026-12-05** (RKA dec_01M93GCPEHPYH86E008KXG3Y0R). The status report of Section 5a.

@@ -158,6 +158,8 @@ sessions; power 96.6% within 20 sessions at 0.9 against 0.1, and 94.1%
 within 40 at 0.8 against 0.2; a harmful record (0.2 against 0.8) is
 delivered in 7.4 of 40 sessions.
 
+**Changed 2026-12-05.** `trials.centre` is gone: the `running` rule of the next paragraph is the only one, and the simulation numbers above describe the rule as first registered.
+
 **Changed 2026-11-28.** `Y` is now measured from the pass rate of the trial's earlier sessions, `(passes + 1) / (sessions + 2)`, not from 1/2, with the bet scaled so that no factor falls below `1 - u` (`trials.centre: running`, the default). At a high pass rate the rule above follows the coin, and E5 promoted a record that way. The bound of 5% per record is unchanged; the simulation numbers above are for `half`, and docs/E5.md Section 16 gives both.
 
 **The unit of randomization is a cluster.** Records on trial that are linked

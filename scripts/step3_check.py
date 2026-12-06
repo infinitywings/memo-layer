@@ -3,7 +3,7 @@ own sequential trial rule, by Monte Carlo (P2) and replayed on the recorded
 trials of runs 6, 7 and 9 (P3).
 
 The simulation drives `trials.wealth_factors` and `trials.p_better` with the
-rule as first registered (`trials.centre: half`; scripts/trial_rules.py has
+rule as first registered, an outcome counted from 1/2 (removed from the kernel on 2026-12-05; scripts/trial_rules.py has
 both rules), so it measures the code, not a copy of it: one record on
 trial, a coin per applicable session at q = 0.5, or q_hold while the record
 is on hold, the outcome drawn at the arm's success rate. The replay labels

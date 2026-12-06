@@ -1,10 +1,7 @@
 """Sequential trials under attested validation (docs/DESIGN_V3.md step 3,
 RKA jrn_01M7R3MVT74RMM4P8CFH8VR7QQ)."""
 
-import importlib.util
-import math
 from dataclasses import replace
-from pathlib import Path
 
 from ledger_builder import Ledger, attested
 from rka_memory.config import OutcomeConfig
@@ -15,16 +12,6 @@ from rka_memory.world import project
 
 UV = dict(project="/p/app", toolchain="uv", task_class="coding", model_id="m1", user_context="default")
 CHECK = {"checks": {"outcome": {"command": ["true"]}}}
-SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "e0d_sequential_rule.py"
-
-
-def e0d():
-    spec = importlib.util.spec_from_file_location("e0d", SCRIPT)
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 def coin(lg: Ledger, sid: str, rid: str, arm: str, q: float = 0.5) -> None:
     lg._ev(Kind.TRIAL, Actor.RUNNER, sid, {"record_id": rid, "arm": arm, "q": q})
 
@@ -48,23 +35,8 @@ def on_trial(arms: list[tuple[str, bool, float]]) -> tuple[Ledger, str]:
     return lg, "r_con"
 
 
-# The rule first registered (DESIGN_V3 3.4), which the tests written for it check; the default is now
-# `running` (docs/E5.md Section 16), tested at the end of this file.
-HALF = {**CHECK, "trials": {"centre": "half"}}
-
-
 def trial_of(lg: Ledger, rid: str):
-    return trials.evaluate_sequential(project(lg.events).records[rid], project(lg.events), attested(**HALF))
-
-
-def test_the_wealth_is_the_e0d_rule_on_the_same_sessions():
-    """P1: what E0d simulated is what the kernel computes."""
-    hold = 0.1 / 0.9
-    lg, rid = on_trial([("treated", True, 0.5), ("withheld", True, 0.5), ("withheld", False, 0.1), ("treated", False, 0.5),
-                        ("withheld", False, 0.5), ("withheld", True, 0.1)])
-    # treated-good and withheld-bad are concordant; at q = 0.1 a withheld session's ratio is q / (1 - q)
-    expected = e0d().ehold(p1=2, m1=2, p9=1, m9=1, r=hold)
-    assert math.isclose(trial_of(lg, rid).wealth, expected, rel_tol=1e-12)
+    return trials.evaluate_sequential(project(lg.events).records[rid], project(lg.events), attested(**CHECK))
 
 
 def test_seven_concordant_sessions_promote_and_six_do_not():
@@ -155,10 +127,8 @@ def test_measured_from_the_running_pass_rate_a_run_of_lucky_coins_promotes_nothi
     arms = [("treated" if seen[i] == "T" else "withheld", seen[i + 1] == "+", 0.5) for i in range(0, len(seen), 2)]
     lg, rid = on_trial(arms)
     world = project(lg.events)
-    registered = trials.evaluate_sequential(world.records[rid], world, attested(**HALF))
     running = trials.evaluate_sequential(world.records[rid], world, attested(**CHECK))
-    assert (registered.status, registered.treated, registered.withheld) == ("positive", (12, 12), (2, 2))
-    assert running.status == "open" and running.wealth < 5
+    assert (running.status, running.treated, running.withheld) == ("open", (12, 12), (2, 2)) and running.wealth < 5
 
 
 def test_measured_from_the_running_pass_rate_a_real_contrast_still_promotes():
@@ -172,7 +142,6 @@ def test_measured_from_the_running_pass_rate_a_real_contrast_still_promotes():
     lg, rid = on_trial(arms)
     world = project(lg.events)
     assert trials.evaluate_sequential(world.records[rid], world, cfg).status == "open"
-    assert trials.evaluate_sequential(world.records[rid], world, attested(**HALF)).status == "positive"
 
 
 def test_with_no_effect_the_running_rules_factor_averages_one():

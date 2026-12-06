@@ -47,11 +47,6 @@ class TrialConfig:
     hold_below: float = 0.1  # on hold while P(treated better) is at most this
     q_hold: float = 0.1  # the chance of delivery on hold
     cluster_similarity: float = 0.5  # token Jaccard at which two records on trial share a coin
-    # What a session's outcome is measured from: "running", the pass rate of
-    # the trial's earlier sessions, so that a trial where nearly every session
-    # passes cannot be carried by the coin alone (docs/E5.md Section 16); or
-    # "half", the rule first registered (DESIGN_V3 3.4), kept for comparison.
-    centre: str = "running"
     # How a hypothesis enters a trial under attested validation: "threshold"
     # once its model-made support would have met v2's threshold (DESIGN_V3
     # 3.4), "open" as soon as it is proposed, when an outcome check is
@@ -156,7 +151,6 @@ class Config:
     # Who composes this install's prompts: user, app, or auto (by entry point).
     prompts_author: str = "auto"
     # Show the miner's reading of a pinned test's failure under its record (docs/E5.md).
-    packet_gloss: bool = False
     # The state of the project's last failed check, at a session's start (docs/DESIGN_V4.md 5a).
     packet_status: bool = True
     # The runner proposes how the tests were got to run, for the user's confirm (docs/DESIGN_V4.md Section 4).
@@ -298,8 +292,9 @@ def _trials(raw: dict[str, Any]) -> TrialConfig:
         q_hold=_number(raw.get("q_hold", TrialConfig.q_hold)),
         cluster_similarity=_number(raw.get("cluster_similarity", TrialConfig.cluster_similarity)),
         entry=str(raw.get("entry", TrialConfig.entry)),
-        centre=_choice(str(raw.get("centre", TrialConfig.centre)), frozenset({"half", "running"}), "trials.centre"),
     )
+    if raw.get("centre", "running") != "running":
+        raise ValueError("trials.centre was removed: an outcome always counts from the trial's running pass rate (docs/E5.md Section 16)")
     if t.entry not in ("threshold", "open"):
         raise ValueError(f"trials.entry must be threshold or open, not {t.entry!r}")
     if not (0 < t.q < 1 and 0 < t.q_hold < 1 and t.e_threshold > 1):
@@ -368,7 +363,6 @@ def from_dict(raw: dict[str, Any]) -> Config:
         hooks_background=_choice(_yaml_off(raw.get("hooks", {}).get("background", "spawn")), BACKGROUND,
                                  "hooks.background"),
         hooks_guard=_flag(raw.get("hooks", {}).get("guard", True), "hooks.guard"),
-        packet_gloss=_flag(raw["packet"].get("gloss", False), "packet.gloss"),
         packet_status=_flag(raw["packet"].get("status", True), "packet.status"),
         prompts_author=_choice(raw.get("prompts", {}).get("author", "auto"), PROMPT_AUTHORS, "prompts.author"),
         skills_dir=Path(raw["skills"]["dir"]).expanduser(),

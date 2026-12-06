@@ -193,43 +193,6 @@ def test_pinning_needs_a_terminal(pinned):
     assert len([e for e in Memory.open().ledger.read() if e.kind is Kind.TESTS_PINNED]) == 1
 
 
-def test_the_gloss_shows_the_miners_reading_under_the_record_only_when_turned_on(pinned, capsys, tmp_path, user_config):
-    from rka_memory.domain import Event, FieldConstraint, RecordKind, RecordSpec, Scope
-
-    mem, _, output = session(capsys, pinned, tmp_path, "s1")
-    scope = Scope(project=FieldConstraint(frozenset({str(pinned)})))
-    reading = RecordSpec("r_reading", RecordKind.CONSTRAINT, "add must raise TypeError for bool arguments", scope)
-    other = RecordSpec("r_other", RecordKind.FACT, "the suite runs with pytest", scope)
-    exit_code = Event.new(Kind.EXIT_CODE, Actor.TOOL, "s1", {"command": "pytest", "code": 0})
-    mem.append(
-        exit_code,
-        Event.new(Kind.RECORD_PROPOSED, Actor.MODEL, "s1", reading.to_json()),
-        Event.new(Kind.EVIDENCE_LINKED, Actor.MODEL, "s1", {"record_id": "r_reading", "event_id": output.id, "polarity": "support", "reason": "it failed"}),
-        Event.new(Kind.RECORD_PROPOSED, Actor.MODEL, "s1", other.to_json()),
-        Event.new(Kind.EVIDENCE_LINKED, Actor.MODEL, "s1", {"record_id": "r_other", "event_id": exit_code.id, "polarity": "support", "reason": "ran"}),
-    )
-    session(capsys, pinned, tmp_path, "s2")
-
-    def packet():
-        mem = Memory.open()
-        world = mem.world()
-        return mem, views.packet(world, mem.labels(world), mem.cfg, world.sessions["s2"].state, arm="gated", channel="preview")
-
-    mem, off = packet()
-    assert "r_reading" not in off.record_ids
-    base_cfg = {"gate": {"validation": "attested"}, "hooks": {"background": "off"},
-                "checks": {"isolation": {"python": sys.executable, "confine": [str(confine(tmp_path))]}}}
-    user_config(**base_cfg, packet={"gloss": True})
-    mem, on = packet()
-    assert on.record_ids[-1] == "r_reading" and "r_other" not in on.record_ids
-    assert "The memory system's reading of that failure, not the user's words: add must raise TypeError for bool arguments" in on.render()
-    assert records(mem)["add must raise TypeError for bool arguments"] == "L1"
-
-    mem.append(Event.new(Kind.TRIAL, Actor.RUNNER, "s2", {"record_id": "r_reading", "arm": "withheld", "q": 0.5, "coin": 0.7}))
-    mem, tried = packet()
-    assert "r_reading" not in tried.record_ids
-
-
 def test_a_pin_never_reads_through_a_link_or_outside_the_project(pinned, tmp_path):
     secret = tmp_path / "secret.txt"
     secret.write_text("def test_secret():\n    token = 'do not copy me anywhere'\n")

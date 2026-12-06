@@ -133,10 +133,9 @@ def evaluate_sequential(rec: RecordState, world: World, cfg: Config, suspect: fr
             continue
         against = sess.id in suspect or _outcome_check(sess) == "due"
         good = (arm == "withheld") if against else outcome(world, sess)
-        mean = 0.5
-        if cfg.trials.centre == "running":
-            seen = counts["treated"][0] + counts["withheld"][0]
-            mean = (counts["treated"][1] + counts["withheld"][1] + 1) / (seen + 2)
+        # An outcome counts from the pass rate of the trial's earlier sessions (docs/E5.md Section 16).
+        seen = counts["treated"][0] + counts["withheld"][0]
+        mean = (counts["treated"][1] + counts["withheld"][1] + 1) / (seen + 2)
         counts[arm][0] += 1
         counts[arm][1] += good
         logs = [w + math.log(f) for w, f in zip(logs, wealth_factors(arm, q, good, mean))]
