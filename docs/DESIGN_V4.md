@@ -149,7 +149,7 @@ Each stage ends in a check, and the next starts only if it passes. Predictions a
 
 1. **Which part of the notepad's notes solved the task: docs/E7.md, about $75.** A recheck of E6 found a second explanation, a memo of a solved sibling task, so the stage now runs six fixed notes, one part each, on five tasks. Its decision rules can withdraw Section 5.
 2. **The runner's proposal on E6's saved ledgers, no model** (Section 4's check).
-3. **A longer stream, about $500.** Sixty or more issues from two or three repositories, five rollouts, arms none, v3, v4 and notepad. Measures in the order the literature supports: steps and tokens, the share of delivered records that harm by leave-one-out, then solved tasks as a guard. Power is computed from E6's per-task variance before the stream is fixed.
+3. **Replaced 2026-12-11 by docs/E9.md.** The audit of E6 (docs/E6.md Section 10) found false entries and no harm from them, so a longer stream of the same kind would not answer the question. As first written: **A longer stream, about $500.** Sixty or more issues from two or three repositories, five rollouts, arms none, v3, v4 and notepad. Measures in the order the literature supports: steps and tokens, the share of delivered records that harm by leave-one-out, then solved tasks as a guard. Power is computed from E6's per-task variance before the stream is fixed.
 
 What v4 would claim if these hold: nothing false reaches the agent, setup knowledge costs the user one confirm a project, and a rule the agent wrote is delivered only after outcomes it did not write have favoured it. Section 2 found no published system with a per-rule outcome test for process rules across repositories.
 
