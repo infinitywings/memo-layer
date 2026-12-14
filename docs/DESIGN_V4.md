@@ -1,6 +1,6 @@
 # rka-memory v4: records the runner proposes, and a replay trial for working rules (proposal)
 
-Status: a proposal, written 2026-12-04 after E6. Nothing here is built. Section 8 lists the decisions that are the PI's. D1 was decided on 2026-12-04: no new tier, the user confirms (Section 4). Section 5 was withdrawn the same day after E7.
+Status as of 2026-12-14: decided, and built where Section 8 says so. Written as a proposal on 2026-12-04 after E6. Sections 4 and 5a are built, Section 5 was withdrawn after E7, Section 6's removals are done except the threshold mode, and Section 7's stage 3 ran as docs/E9.md. Section 8 gives each decision and its state.
 
 It follows six experiments (docs/E2.md to docs/E6.md) and a second literature pass on work from June to December 2026 (`research_notes/工作规则记忆 验证方法 新文献/`). The first pass is `reports/智能体记忆 验证门控 相关工作.md`. Everything in docs/DESIGN_V3.md that this document does not change stays.
 

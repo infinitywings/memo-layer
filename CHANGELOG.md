@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased (on `release/0.1` since 0.1.1)
+
+- **A status report for the first retry.** While the project's last outcome check failed on tests that are still pinned, the next session starts with the runner's sentences for them, under a header that says this is the state of the user's check and not a rule (docs/LADDER.md, docs/E8.md). `packet_status`, on by default.
+- **Records the runner proposes.** When a session shows the obvious test command running no tests and another command running them, the runner writes a record of the two commands. It waits at L1 for the user's typed confirm and no agent sees it before (docs/DESIGN_V4.md Section 4). `signals.setup_records`, on by default.
+- **Removed:** the gloss (`packet.gloss`) and `trials.centre: half`. A config that still asks for `half` is refused with a message.
+- **Pinned tests** see unittest classes that are not named `Test...` (found in E6).
+- Experiments E6 to E9 and an audit of E6's memory entries; see docs/STATUS.md.
+
 ## 0.1.1 (2026-11-24), trial
 
 Install or upgrade with [INSTALL.md](INSTALL.md); ask your agent to follow it.
