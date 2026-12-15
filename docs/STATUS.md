@@ -45,7 +45,7 @@ E0b, E0d and E1 came before the documents began. Their scripts are `scripts/e0b_
 
 ## Open
 
-- **The paper.** The outline was written for an "admission rule" framing. E9's registered rule says its first claim must narrow: harm is shown only for planted claims. The outline's last section proposes leading with the positive result. The PI has not chosen.
+- **The paper.** E9's registered rule says the first claim must narrow: harm is shown only for planted claims. On 2026-12-14 the PI chose to lead with the positive result: what helps an agent's memory is information the agent did not write (E8, E9, E5). Unplanted error rates come next (E6 Section 10, E9). Admission by evidence authorship is presented as following from these, and the planted experiments as the worst case, stated as planted. The outline is being rewritten to match.
 - **Baselines.** No published memory system has been run on our streams. E9's writer is Reflexion's prompt, which is the only published baseline so far.
 - **Scale.** Two repositories and 19 tasks on the public benchmark. Another benchmark is separate work.
 - **Threshold mode.** Its removal needs a rewrite of 94 tests and 25 scenario files (DESIGN_V4 Section 6).
