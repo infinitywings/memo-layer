@@ -13,7 +13,7 @@ Follow "Upgrade" in [INSTALL.md](INSTALL.md), start new sessions, and run `rka-m
 - **You set `RKA_MEMORY_DIR` but not `RKA_MEMORY_CONFIG`.** The config is now `config.yaml` in that directory. Move your file there or set `RKA_MEMORY_CONFIG`. Until then the defaults apply, and they send session text to the miner.
 - **RKA Core with a project you made by hand.** Sync refuses it now. Take `core.project_id` out of the config and run `rka-memory init`.
 - **Tests you already pinned, in a project with `.pytest.ini`, `pytest.toml` or `.pytest.toml`.** Run `rka-memory tests pin` again.
-- **Rules you stated before.** A few may fall back to L1. Look for them in `rka-memory status`; `rkm confirm <id>` settles each. `doctor` counts those whose words were cut from a sentence that negates them or asks a question. It does not count those that rested only on 一直, or on a standing phrase found inside a longer word.
+- **Rules you stated before.** A few may fall back to L1: those whose words were cut from a sentence that negates them or asks a question, and those that rested only on 一直 or on a standing phrase inside a longer word. Look for them in `rka-memory status`. `rkm confirm <id>` settles each.
 
 ### Your rules
 
