@@ -22,6 +22,7 @@ import re
 from typing import TYPE_CHECKING
 
 from rka_memory.domain import SCOPE_FIELDS
+from rka_memory.skills.export import remove_withdrawn
 
 if TYPE_CHECKING:
     from rka_memory.service import Memory
@@ -47,7 +48,7 @@ def run(memory: Memory, prompt: str, session_id: str) -> str:
         if owner is None:
             raise CommandError(f"rka-memory: no evidence link {target}; nothing recorded")
         memory.amend("defeat", owner, link=target, session_id=session_id)
-        memory.gate(session_id=session_id)
+        _settle(memory, session_id)
         return f"rka-memory recorded defeat of {target}; {owner} now {_rung(memory, owner)}"
     if target not in world.records:
         raise CommandError(f"rka-memory: unknown record {target}; nothing recorded")
@@ -55,7 +56,7 @@ def run(memory: Memory, prompt: str, session_id: str) -> str:
         return _impact_text(memory.impact(target))
     if verb in ("confirm", "reject"):
         memory.verdict(target, confirm=verb == "confirm", session_id=session_id, reason=rest)
-        memory.gate(session_id=session_id)
+        _settle(memory, session_id)
         return f"rka-memory recorded {verb} for {target}; now {_rung(memory, target)}"
     condition, text = None, rest
     if verb in ("update", "close"):
@@ -68,10 +69,17 @@ def run(memory: Memory, prompt: str, session_id: str) -> str:
     if verb != "close" and not text:
         raise CommandError(f"rka-memory: `rkm {verb}` needs the new text; nothing recorded")
     ev = memory.amend(verb, target, text=text, condition=condition, session_id=session_id)
-    memory.gate(session_id=session_id)
+    _settle(memory, session_id)
     new = ev.payload.get("record_id")
     tail = f"; {new} now {_rung(memory, new)}" if new else ""
     return f"rka-memory recorded {verb} of {target}; {target} now {_rung(memory, target)}{tail}"
+
+
+def _settle(memory: Memory, session_id: str) -> None:
+    """Gate, then take away the exported skill of anything the command withdrew:
+    left to the next mining, a rejected skill could still load by itself."""
+    memory.gate(session_id=session_id)
+    remove_withdrawn(memory)
 
 
 def _rung(memory: Memory, record_id: str) -> str:
