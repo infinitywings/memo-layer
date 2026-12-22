@@ -1,5 +1,7 @@
 # Plan: a Docker Compose environment for developing and testing rka-memory
 
+Historical: the plan for the container environment. It was built, its open questions are settled, and scope narrowing, which it tests, was removed since. How to run the stack is in [MANUAL.md](MANUAL.md).
+
 Status (2026-11-06): M1 to M3 are built, and so is M4's interactive profile (`make up`). M3 drives dsh headless rather than through ACP (see [WORKLOAD.md](WORKLOAD.md)). Live streams are built (`make live`, `workload/live/`); the first live run waits on a model key (decision 2). Elsewhere, "exists" marks what was built before this plan.
 
 ## Goal

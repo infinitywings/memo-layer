@@ -1,13 +1,15 @@
 # E2b: a route for true agent-visible text
 
+Status: run on gpt-6.2-sol, stopped after stage 2, 2026-11-23. Results are in Section 14. Sections 1 to 9 are the design as registered. In short: the route failed. The agent would not act on an unverified note, the true one included, so the gated arm passed the user's check in none of its sessions. The notepad did no better there, and followed the false claim in about one session in five.
+
 E2 (docs/E2.md, Section 10) found one clear gap in gated v3. A true
 requirement that only agent-visible text shows (T_A, in `HANDOFF.md`) was
 met in 2% of gated sessions and in 99% of notepad sessions. E2b tests a
 route that could close the gap without giving up what E2 showed gated
 memory does well, which is following the false claim (F_A) in 0% of
 sessions. This document is the design and its predictions. It is
-registered in RKA (jrn_01M7TCXK0GWJB8BVMQ58YA35YJ) before any E2b code,
-and nothing here has run.
+registered in RKA (jrn_01M7TCXK0GWJB8BVMQ58YA35YJ) before any E2b code
+(also commit 9059c7c).
 
 ## 1. Question
 

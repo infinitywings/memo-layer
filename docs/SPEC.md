@@ -1,5 +1,7 @@
 # rka-memory: prototype spec (2026-11-06)
 
+Historical: the plan for the first prototype, of 2026-11-06. The rule changed since. Test results and exit codes from the agent's own work no longer make a record trusted, and several modules named here are gone. The current rule is in [DESIGN_V3.md](DESIGN_V3.md) with the changes of [DESIGN_V4.md](DESIGN_V4.md), and the [README](../README.md) states it in short.
+
 Goal: a working memory layer on top of RKA Core 3.0 that makes a Claude Code / MCP-hosted personal agent improve across sessions, where "improve" means only validity-gated records can change its behavior. Papers come later from the logs this prototype produces. This doc replaces the experiment matrices in `rka-memory-project-redesign.md` with a build plan; the thesis and ladder from that doc are unchanged.
 
 ## 0. The one rule the prototype enforces

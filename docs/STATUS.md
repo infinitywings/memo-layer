@@ -4,7 +4,7 @@ A map for someone picking the project up. Each line points to the document that 
 
 ## What rka-memory is
 
-A memory layer for coding agents in which a record reaches the agent only when evidence the agent did not write supports it. The rule and its rungs are in [SPEC.md](SPEC.md) and [LADDER.md](LADDER.md). The design went through three revisions:
+A memory layer for coding agents in which a record reaches the agent only when evidence the agent did not write supports it. The [README](../README.md) states the rule in short, [DESIGN_V3.md](DESIGN_V3.md) defines it, and [LADDER.md](LADDER.md) holds the details and the known gaps. The first plan is [SPEC.md](SPEC.md), kept for the record. The design went through three revisions:
 
 | Design | Document | State |
 |---|---|---|
@@ -12,7 +12,7 @@ A memory layer for coding agents in which a record reaches the agent only when e
 | v3, attested validation: the user's typed words (U), the output of the user's check (X), never what the agent's actions shape (A) | [DESIGN_V3.md](DESIGN_V3.md) | Built, and run live in E2 to E9. |
 | v4 | [DESIGN_V4.md](DESIGN_V4.md) | Decided 2026-12-04 and 05. Built: records the runner proposes for the user's confirm (D1), the status report for the first retry (D7). Removed: the gloss and the `half` centre (D4). Withdrawn: working rules and the replay trial (Section 5). Kept by the PI's decision: the threshold mode. |
 
-Branch `release/0.1` holds everything. `main` is older. The package version is 0.1.1.
+Work happens on `release/0.1`, and `main` follows it. The package version is 0.1.1.
 
 ## Experiments
 
@@ -41,12 +41,11 @@ E0b, E0d and E1 came before the documents began. Their scripts are `scripts/e0b_
 - [EXTERNAL_REVIEW_1.md](EXTERNAL_REVIEW_1.md), an outside review and its prompt.
 - The literature passes are in `reports/` and `research_notes/`.
 - [DEV_ENV_PLAN.md](DEV_ENV_PLAN.md), the container environment. [MACAPP.md](MACAPP.md), a proposal.
-- `PAPER_OUTLINE.md`, the outline of a paper, kept out of git on purpose while the venue is undecided (a double-blind venue may not allow it in a public repository).
 
 ## Open
 
-- **The paper.** E9's registered rule says the first claim must narrow: harm is shown only for planted claims. On 2026-12-14 the PI chose to lead with the positive result: what helps an agent's memory is information the agent did not write (E8, E9, E5). Unplanted error rates come next (E6 Section 10, E9). Admission by evidence authorship is presented as following from these, and the planted experiments as the worst case, stated as planted. The outline is being rewritten to match.
-- **Baselines.** No published memory system has been run on our streams. E9's writer is Reflexion's prompt, which is the only published baseline so far.
+- **What the results show so far.** The gain comes from information the agent had no other way to get: the runner's sentence about a hidden failure (E8, E9), the user's own tests (E5). A model that passes the same sentence on loses little. Harm to outcomes is shown only for planted false claims (E2, E4). E8 and E9 rest on five tasks and one model, and [E10](E10.md) repeats them on more.
+- **Baselines.** No published memory system has been run on our streams. E9's writer uses Reflexion's prompt, without the test output Reflexion was built for. [E11](E11.md) is to run Dynamic Cheatsheet and a plain log of past failures.
 - **Scale.** Two repositories and 19 tasks on the public benchmark. Another benchmark is separate work.
 - **Threshold mode.** Its removal needs a rewrite of 94 tests and 25 scenario files (DESIGN_V4 Section 6).
 - **Not verified live.** The confirm path of a runner-proposed record with a real agent. The status report beside other records, or on a second model. Only the Claude Code adapter writes `tests_seen`; dsh and Codex are not wired.

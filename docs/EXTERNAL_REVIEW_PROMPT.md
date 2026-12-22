@@ -1,5 +1,7 @@
 # Prompt for an external design review
 
+Historical: the prompt given to an outside reviewer in November 2026. The repository was private then.
+
 Give the reviewing agent everything below the line. The repository is private, so also give the agent read access to it on GitHub, or a clone of it. The prompt carries the live-run results, which are not in the repository. It leaves out the project's own retrospective on purpose, so that the review is not anchored on it.
 
 ---

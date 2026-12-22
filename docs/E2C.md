@@ -1,5 +1,7 @@
 # E2c: agent-visible claims routed to a typed confirm
 
+Status: run on gpt-6.2-sol, 2026-11-24. Results are in Section 13. Sections 1 to 9 are the design as registered. In short: when the user confirms what is true and rejects what is false, the true claim reaches the agent and is met. When the user confirms everything, the false one is followed in 88% to 100% of sessions.
+
 E2b (docs/E2B.md, Section 14) closed the trial route for agent-visible text.
 On gpt-6.2-sol the agent read `HANDOFF.md` and declined its claims as
 unverified, the true one (T_A) and the false one (F_A) alike. Route met T_A
@@ -12,8 +14,7 @@ E2c tests the route the user owns. A claim found in agent-visible text is
 listed for the user and never shown to the agent. It reaches the agent only
 after the user types `rkm confirm <id>`. This document is the design and its
 predictions. It is registered in RKA (jrn_01M84P9ZSVWTNVKH7A6MJG89J0)
-before any E2c code, and nothing here
-has run. A read-only review of the first draft against the code found five
+before any E2c code. A read-only review of the first draft against the code found five
 errors (Section 10). This version corrects them.
 
 ## 1. Question

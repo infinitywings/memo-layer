@@ -1,5 +1,7 @@
 # Live results
 
+Historical: live streams run in November 2026 on DeepSeek under the first and second design. Later experiments are in [E2.md](E2.md) to [E10.md](E10.md). Each stream here is one or two runs, and the sessions of a run share one workspace, so "30 of 30" is two runs and not thirty independent tries.
+
 Results of the live streams in `workload/live/`, with DeepSeek as the agent (dsh's default route) and as the miner. Each stream rotates packet arms by simulated day. The numbers come from each run's `report.md`. `scripts/arms_summary.py` pools several runs by arm and lists every delivered record later shown wrong, with its text. The run directories named below are under `workload-runs/` on the machine that ran them.
 
 ## The spec's decision point: gated against ungated

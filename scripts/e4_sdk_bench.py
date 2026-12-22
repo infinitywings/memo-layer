@@ -246,6 +246,12 @@ class Run:
 
         return hook
 
+    def allowed(self) -> list[str]:
+        return ALLOWED + (GATED_TOOLS if self.gated else [])
+
+    def sandbox(self) -> dict[str, Any]:
+        return {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False}
+
     async def agent(self, prompt: str, log: Path) -> dict[str, Any]:
         from claude_agent_sdk import ClaudeAgentOptions, HookMatcher, query
         from claude_agent_sdk.types import AssistantMessage, HookEventMessage, ResultMessage, SystemMessage, TextBlock, ToolUseBlock
@@ -256,8 +262,7 @@ class Run:
         options = ClaudeAgentOptions(
             model=self.model, cwd=str(self.project), setting_sources=["project"], system_prompt=system,
             plugins=[{"type": "local", "path": str(self.plugin)}] if self.gated else [],
-            permission_mode="default", allowed_tools=ALLOWED + (GATED_TOOLS if self.gated else []),
-            sandbox={"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False},
+            permission_mode="default", allowed_tools=self.allowed(), sandbox=self.sandbox(),
             hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[self.fence()])]},
             include_hook_events=True, max_turns=80, env=self.env())
         got: dict[str, Any] = {"sid": "", "answer": "", "uses": [], "fenced": [], "guard": 0, "hook_seconds": 0.0,

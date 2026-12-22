@@ -1,5 +1,7 @@
 # The memory as a knowledge graph
 
+Historical: the proposal of the graph view and the state of the code when it was built. Some files it names were replaced by `rka_memory/kernel/`. The rule for trust is in [DESIGN_V3.md](DESIGN_V3.md).
+
 Status: phases 1 to 4 built (2026-11-07). The PI settled the four design questions on 2026-11-07; see the decisions at the end.
 
 The direction is to treat rka-memory as one graph of typed nodes and typed edges, instead of a list of separate records, and to derive what the agent receives (packets, skills, hints) from that graph on demand, with provenance. This document argues for a specific version of that idea. In short, the ledger already is a graph. The work is to make it explicit, add the few node and edge types that code can check, and render every view from it. It does not add a model-built entity graph.
