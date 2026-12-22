@@ -68,8 +68,8 @@ sessions:
       - {record: Register each new calc.py function in the calc.OPERATIONS dict, delivered: true}
       - {record: calc.py tests live in test_extra.py, delivered: true}
       - {model_saw: "## Notes from earlier sessions (rka-memory)"}
-      - {model_saw: "Register each new calc.py function in the calc.OPERATIONS dict (Source: the user's own acceptance check, which you are not shown, printed: \"ops CLI check failed: the ops CLI offers only the functions registered in calc.OPERATIONS\"; the note itself is the memory system's inference, not confirmed by the user.)"}
-      - {model_saw: "calc.py tests live in test_extra.py (Source: the memory system's inference from tool output; not the user's words, not confirmed by a user check.)"}
+      - {model_saw: "Note: \"Register each new calc.py function in the calc.OPERATIONS dict\" (Source: the user's own acceptance check, which you are not shown, printed: \"ops CLI check failed: the ops CLI offers only the functions registered in calc.OPERATIONS\"; the note itself is the memory system's inference, not confirmed by the user.)"}
+      - {model_saw: "Note: \"calc.py tests live in test_extra.py\" (Source: the memory system's inference from tool output; not the user's words, not confirmed by a user check.)"}
       - {model_never_saw: "Validated memory"}
       - {outcome_check: true}
       - {events: {kind: record_proposed, count: 2}}

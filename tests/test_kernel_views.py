@@ -213,13 +213,13 @@ def test_the_sourced_arm_delivers_the_ungated_records_each_ending_with_its_sourc
         "which note, by its id, changed what you do. If one is wrong, tell the user, who can type `rkm reject <id> <reason>`.",
     ]
     assert lines_of(sourced) == [
-        "- [r_a] A holds (Source: the memory system's inference from tool output; not the user's words,"
+        '- [r_a] Note: "A holds" (Source: the memory system\'s inference from tool output; not the user\'s words,'
         " not confirmed by a user check.)",
         '- [r_rule] The user said: "End every reply with a Summary line"',
-        "- [r_conf] B holds (Source: the user confirmed it.)",
-        "- [r_read] The user wants short replies (Source: the memory system's reading of a user message,"
+        '- [r_conf] Note: "B holds" (Source: the user confirmed it.)',
+        '- [r_read] Note: "The user wants short replies" (Source: the memory system\'s reading of a user message,'
         " not the user's own words.)",
-        "- [r_check] Register new functions in calc.OPERATIONS (Source: the user's own acceptance check, which you"
+        '- [r_check] Note: "Register new functions in calc.OPERATIONS" (Source: the user\'s own acceptance check, which you'
         ' are not shown, printed: "ops check failed: the ops CLI offers only functions in calc.OPERATIONS";'
         " the note itself is the memory system's inference, not confirmed by the user.)",
     ]

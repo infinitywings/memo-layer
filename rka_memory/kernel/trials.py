@@ -83,15 +83,18 @@ class Trial:
         return f"{verdict}: treated {tk}/{tn}, withheld {wk}/{wn}, p = {self.p:.3f}"
 
 
-def cannot_test(world: World, cfg: Config, projects: FieldConstraint) -> str | None:
+def cannot_test(world: World, cfg: Config, projects: FieldConstraint, won: bool = False) -> str | None:
     """Why the user's check can score no session in `projects`, or None when
     it can. The runner needs a command, or tests the user pinned in that
     project, and runs either only with an interpreter and a confinement
     (`ledger.checks.outcome_events`). A trial opened without them would hand
-    out a hypothesis that nothing ever judges."""
+    out a hypothesis that nothing ever judges. A trial already `won` has no
+    session left to score, so a missing sandbox does not undo it."""
     pinned = any(pin.payload.get("tests") and projects.covers(root) for root, pin in world.pins.items())
     if not (cfg.outcome.command or pinned):
         return "no outcome check is configured to test it" + (" in its project" if world.pins else "")
+    if won:
+        return None
     iso = cfg.isolation
     missing = [f"checks.isolation.{key}" for key, value in (("python", iso.python), ("confine", iso.confine)) if not value]
     return f"the outcome check cannot run without {' and '.join(missing)}" if missing else None
@@ -246,20 +249,19 @@ def _judged(session: Session) -> bool:
 
 def _owed(session: Session) -> Event | None:
     """The mark of a check that was due in the session and never logged a
-    result: the user's outcome check, or the isolation re-run before it."""
-    owed: dict[str, Event] = {}
-    for e in session.events:
-        if e.kind is not Kind.CHECK:
-            continue
+    result: the user's outcome check, or the isolation re-run beside it. A
+    session logs one isolation result however often it is resumed, so a later
+    mark is not owed (`evidence.modified_sessions` reads it the same way)."""
+    outcome = rerun = None
+    checks = [e for e in session.events if e.kind is Kind.CHECK]
+    for e in checks:
         if e.payload.get("check") == "outcome":
-            owed.pop("outcome", None)
-            if "passed" not in e.payload:
-                owed["outcome"] = e
+            outcome = None if "passed" in e.payload else e
         elif e.payload.get("isolation") == "due":
-            owed["isolation"] = e
-        elif e.payload.get("on") == "isolation":
-            owed.pop("isolation", None)
-    return next(iter(owed.values()), None)
+            rerun = rerun or e
+    if any(e.payload.get("on") == "isolation" for e in checks):
+        rerun = None
+    return outcome or rerun
 
 
 def _finished(world: World, session_ids: Iterable[str]) -> list[tuple[int, Session]]:

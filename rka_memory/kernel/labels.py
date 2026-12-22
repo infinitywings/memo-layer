@@ -469,8 +469,6 @@ def _label_one(
         why = "the user's check printed its words in two sessions" if attested else "independent grounding in enough distinct sessions"
     elif attested and cfg.trials.entry == "threshold" and not meets_l2(support, cfg):
         why = "hypothesis: model-made support only"
-    elif attested and (missing := trials.cannot_test(world, cfg, rec.scope.project)):
-        why = f"hypothesis: {missing}"
     elif not attested and rec.spec.kind in DESCRIPTIVE:
         why = "independent grounding below threshold"
     elif (attested and cfg.trials.entry == "open") or meets_l2(support, cfg):
@@ -481,10 +479,14 @@ def _label_one(
         }
         evaluate = trials.evaluate_sequential if attested else trials.evaluate
         tr = evaluate(rec, world, cfg, frozenset(suspect))
-        common["trial"] = tr.status
-        why = tr.reason()
-        if tr.status == "positive":
-            l2, since = True, tr.completed_at
+        missing = trials.cannot_test(world, cfg, rec.scope.project, won=tr.status == "positive") if attested else None
+        if missing:
+            why = f"hypothesis: {missing}"
+        else:
+            common["trial"] = tr.status
+            why = tr.reason()
+            if tr.status == "positive":
+                l2, since = True, tr.completed_at
     else:
         why = "prescriptive: needs the user's affirmation or a trial"
     if not l2 and not rec.spec.awaits_user and tainted_rule(rec, world, cfg) > max((world.position[c] for c in counters), default=-1):

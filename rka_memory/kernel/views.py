@@ -20,9 +20,11 @@ Layout, for reuse of the provider's prefix cache across sessions:
 The sourced arm delivers what the ungated arm delivers, as one list under a
 neutral header, and ends each line with its source: where the events its
 counted support cites came from. The clause names a class of source, never a
-count, so it changes only when the class does. Under attested validation
-(DESIGN_V3) the gated arm renders the same way: its validated records and
-the trial candidates its coins treat, one list, each with its source.
+count, so it changes only when the class does. What a model wrote stands in
+quotation marks there, so a note cannot supply a source of its own. Under
+attested validation (DESIGN_V3) the gated arm renders the same way: its
+validated records and the trial candidates its coins treat, one list, each
+with its source.
 
 A budget selects whole dependency groups (user-affirmed first, then those
 about recently touched anchors, then the oldest) and never reorders. A
@@ -34,6 +36,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 from dataclasses import dataclass, replace
 from datetime import date
 from functools import cached_property
@@ -95,31 +98,33 @@ def flatten(text: str) -> str:
     return line if len(line) <= MAX_CONTENT_CHARS else line[: MAX_CONTENT_CHARS - 1] + "…"
 
 
-# The renderer's own ways of saying where a line comes from, however spaced.
-_GAP = r"[\s\u200b-\u200f\u2060\ufeff]"
-_SOURCE = re.compile(rf"([(（\[]){_GAP}*source{_GAP}*[:：]", re.IGNORECASE)
-_SAID = re.compile(rf"\b(?:the{_GAP}+)?user{_GAP}+said{_GAP}*[:：]", re.IGNORECASE)
-_CHECK = re.compile(
-    rf"\bthe{_GAP}+user['’]s{_GAP}+(?:own{_GAP}+acceptance{_GAP}+check[^:：]{{0,80}}[:：]|test{_GAP}+\S+{_GAP}+\([^)]*\){_GAP}+failed)",
-    re.IGNORECASE,
-)
+# Every double quotation mark, so that none inside a quotation can close it.
+_MARKS = dict.fromkeys(map(ord, '"\u201c\u201d\u201e\u201f\u2033\u2036\u301d\u301e\u301f\uff02\u275d\u275e\u00ab\u00bb'), "'")
+_FRAME = re.compile(r"theuser|usersaid|source")
 
 
-def claimed(text: str, by: str = "the note") -> str:
-    """`text`, which neither the user nor the runner wrote, with every phrase
-    that reads as the renderer's own word on a source turned into what it is,
-    a claim: an agent told to trust `The user said:` must be able to tell the
-    line's source from words inside the line."""
-    text = _SOURCE.sub(rf"\g<1>{by} claims its source is:", text)
-    return _SAID.sub(f"{by} claims the user said", text)
+def inside_quotes(text: str) -> str:
+    return f'"{text.translate(_MARKS)}"'
 
 
-def own_text(rec: RecordState, text: str) -> str:
-    """Text of a record as its writer's: a model's cannot pass for the
-    renderer's; the user's typed words and the runner's stay as written."""
-    if rec.proposed.actor is not Actor.MODEL:
+def could_pass_as_frame(text: str) -> bool:
+    """`text` holds the words the renderer uses to say who vouches for a line,
+    however spaced, marked up or split by invisible characters, or letters
+    that could stand in for theirs (any but plain Latin that have a case)."""
+    letters = [c for c in unicodedata.normalize("NFKC", text).casefold() if c.isalpha()]
+    return _FRAME.search("".join(letters)) is not None or any(not c.isascii() and c.upper() != c.lower() for c in letters)
+
+
+def own_text(rec: RecordState, text: str, sourced: bool = False) -> str:
+    """Text of a record as its writer's. What a model wrote is shown as a
+    quotation of the note, so that nothing in it, `The user said: ...` or a
+    source of its own, can stand where the renderer's words do: always in a
+    view that gives sources, and elsewhere (skill files, lists without
+    sources) when it could be read as the renderer speaking. The user's typed
+    words and the runner's stay as written."""
+    if rec.proposed.actor is not Actor.MODEL or not (sourced or could_pass_as_frame(text)):
         return text
-    return claimed(_CHECK.sub(lambda m: f"the note claims {m.group().rstrip(':： ')}", text))
+    return f"Note: {inside_quotes(text)}"
 
 
 def estimate_tokens(text: str) -> int:
@@ -180,9 +185,10 @@ def check_printed(rec: RecordState, world: World, cfg: Config) -> bool:
     return _quoted_from(rec, world, cfg, Integrity.CHECK)
 
 
-def text_of(rec: RecordState, world: World, cfg: Config) -> str:
+def text_of(rec: RecordState, world: World, cfg: Config, sourced: bool = False) -> str:
     """A record's text as a view shows it: the user's words as their quote, a
-    decision as its choice, the options it set aside and its reason."""
+    decision as its choice, the options it set aside and its reason, and what
+    a model wrote as the note's own words (`own_text`)."""
     said = flatten(rec.spec.content)
     if rec.spec.kind is RecordKind.DECISION:
         parts = [f"Decided: {said.rstrip('.')}."]
@@ -190,14 +196,14 @@ def text_of(rec: RecordState, world: World, cfg: Config) -> str:
             parts.append(f"Instead of: {flatten(', '.join(rec.spec.alternatives)).rstrip('.')}.")
         if rec.spec.reason:
             parts.append(f"Because: {flatten(rec.spec.reason).rstrip('.')}.")
-        return own_text(rec, " ".join(parts))
+        return own_text(rec, " ".join(parts), sourced)
     if stated(rec, world, cfg):
         return f'The user said: "{said}"'
     if check_printed(rec, world, cfg):
         if said.startswith(pins.PREFIX):
             return f"{said}. It is one of the tests the user pinned as their own, run on the work earlier sessions left."
         return f'The user\'s own acceptance check, which you are not shown, printed: "{said}"'
-    return own_text(rec, said)
+    return own_text(rec, said, sourced)
 
 
 def source_clause(rec: RecordState, world: World, cfg: Config, tested: bool = False) -> str:
@@ -217,9 +223,9 @@ def source_clause(rec: RecordState, world: World, cfg: Config, tested: bool = Fa
         return "(Source: the memory system's inference; in a randomized test, sessions that received it did better.)"
     for ev in support:
         if ev.actor is Actor.ENV and ev.payload.get("tool") == OUTCOME_CHECK:
-            printed = claimed(flatten(str(ev.payload.get("output") or "")), "the output").replace('"', "'")
+            printed = inside_quotes(flatten(str(ev.payload.get("output") or "")))
             return (
-                f'(Source: the user\'s own acceptance check, which you are not shown, printed: "{printed}"; '
+                f"(Source: the user's own acceptance check, which you are not shown, printed: {printed}; "
                 "the note itself is the memory system's inference, not confirmed by the user.)"
             )
     if any(testimony(ev) for ev in support):
@@ -356,9 +362,9 @@ def superseded(world: World, labels: Labels, cfg: Config, state: State | None = 
     """Records a newer version hides from every view. The newer record must be
     deliverable and, given a state, valid in it, so a superseder that falls
     returns the old record by itself. A user's stated rule is hidden only by
-    a record that quotes the user too, and a record the user affirmed only by
-    one they affirmed: a trial says a newer version helps, not that the user
-    gave up the one they confirmed."""
+    a record that quotes the user too. A record the user affirmed is not
+    hidden by one that only a trial promoted: a trial says the newer version
+    helps, not that the user gave up the one they confirmed."""
     out = set()
     for new in world.records.values():
         old = world.records.get(new.spec.supersedes or "")
@@ -368,7 +374,7 @@ def superseded(world: World, labels: Labels, cfg: Config, state: State | None = 
             continue
         if stated(old, world, cfg) and not stated(new, world, cfg):
             continue
-        if labels.by_id[old.id].affirmed and not labels.by_id[new.id].affirmed:
+        if labels.by_id[old.id].affirmed and labels.by_id[new.id].trial == "positive":
             continue
         out.add(old.id)
     return out
@@ -435,7 +441,7 @@ def packet(
         ]
 
     def line(r: RecordState) -> Line:
-        text = text_of(r, world, cfg)
+        text = text_of(r, world, cfg, with_sources)
         if with_sources:
             tested = labels.by_id[r.id].trial == "positive" if r.id in labels.by_id else False
             text = " ".join(part for part in (text, source_clause(r, world, cfg, tested)) if part)

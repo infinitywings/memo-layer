@@ -37,23 +37,6 @@ def bound_session(memory: Memory, session_id: str | None) -> str:
     return MCP_SESSION
 
 
-def _state(memory: Memory, state: dict[str, Any] | None, detect: Detector, session_id: str) -> State:
-    """The state to serve. The model may describe it, except the project,
-    or naming another one would read that project's records: it is the one
-    its session started in, or else the working directory's. Only a server
-    running where no session was ever recorded takes the project from
-    `state`: a harness without hooks (Antigravity) starts it anywhere, and
-    its agent is the only one who can say which workspace is open."""
-    here = detect(memory)
-    served = here if state is None else State.from_json(state)
-    sessions = memory.world().sessions
-    bound = sessions.get(session_id)
-    if bound is not None and bound.state.project:
-        return served.with_field("project", bound.state.project)
-    recorded = any(s.started is not None and s.state.project == here.project for s in sessions.values())
-    return served.with_field("project", here.project) if recorded else served
-
-
 def packet(
     memory: Memory,
     state: dict[str, Any] | None = None,
@@ -61,9 +44,32 @@ def packet(
     session_id: str | None = None,
     *,
     detect: Detector = detect_cwd,
+    project_from_agent: bool = False,
 ) -> dict[str, Any]:
+    """The packet for the state the model describes, except the project, or
+    naming another one would read that project's records: it is the one its
+    session started in, or else the working directory's. An agent that names
+    a third gets an error and no records, since it would take the ones it got
+    for its own. `project_from_agent` is the user's setting for a harness
+    whose sessions are not recorded and whose server may start anywhere
+    (Antigravity): there the agent says which workspace is open."""
     bound = bound_session(memory, session_id)
-    served = _state(memory, state, detect, bound)
+    here = detect(memory)
+    served = here if state is None else State.from_json(state)
+    named = str(Path(served.project)) if served.project else None
+    project = memory.world().sessions[bound].state.project if bound != MCP_SESSION else None
+    if project is None and project_from_agent:
+        project = named
+    if project is None and named not in (None, here.project):
+        return {
+            "error": (
+                f"nothing was delivered: `state` names the project {named}, and this server runs in {here.project}. "
+                f"Pass the `session_id` of the session you run in, or leave `project` out for {here.project}. "
+                "For an agent whose sessions are not recorded, the user can start the server with `mcp --project-from-agent`."
+            ),
+            "project": here.project,
+        }
+    served = served.with_field("project", project or here.project)
     view = memory.deliver(bound, served, channel="mcp", budget_tokens=budget_tokens, on_trial=bound != MCP_SESSION)
     return {"project": served.project, **view.to_json(), "text": view.render()}
 
@@ -115,7 +121,7 @@ def state_report(memory: Memory, session_id: str | None = None, *, detect: Detec
     return out
 
 
-def build_server(open_memory: Callable[[], Memory] = Memory.open) -> FastMCP:
+def build_server(open_memory: Callable[[], Memory] = Memory.open, project_from_agent: bool = False) -> FastMCP:
     server = FastMCP("rka-memory")
 
     @server.tool()
@@ -126,10 +132,12 @@ def build_server(open_memory: Callable[[], Memory] = Memory.open) -> FastMCP:
 
         `state` holds task_class, toolchain, model_id, user_context; omit it to use
         the state detected from the working directory. Fields left out of a given state
-        count as unknown. The project is the one your session runs in, whatever `state`
-        names; the reply's `project` says which was served. The delivery is logged.
+        count as unknown. The project is your session's, or without `session_id` the one
+        this server runs in; naming another in `state` is an error, unless the user set the
+        server up to take it from you. The reply's `project` says which was served. The
+        delivery is logged.
         """
-        return packet(open_memory(), state, budget_tokens, session_id)
+        return packet(open_memory(), state, budget_tokens, session_id, detect=detect_cwd, project_from_agent=project_from_agent)
 
     @server.tool()
     def memory_confirm(record_id: str) -> dict[str, Any]:
@@ -155,5 +163,5 @@ def build_server(open_memory: Callable[[], Memory] = Memory.open) -> FastMCP:
     return server
 
 
-def main() -> None:
-    build_server().run()
+def main(project_from_agent: bool = False) -> None:
+    build_server(project_from_agent=project_from_agent).run()
