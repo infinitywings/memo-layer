@@ -196,16 +196,20 @@ class Reach:
         # settled by the number of their words: two sets are never more alike
         # than the smaller is to the larger.
         alike = self.cfg.dedup_threshold
-        kinds: dict[RecordKind, list[tuple[str, frozenset[str], int]]] = defaultdict(list)
+        kinds: dict[RecordKind, list[RecordState]] = defaultdict(list)
         for rec in records:
-            words = tokens(rec.spec.content)
-            size = len(words)
-            for other, theirs, n in kinds[rec.spec.kind]:
-                few, many = (size, n) if size < n else (n, size)
-                if (few / many if many else 0.0) >= alike and likeness(theirs, words) >= alike:
-                    self._versions[rec.id].add(other)
-                    self._versions[other].add(rec.id)
-            kinds[rec.spec.kind].append((rec.id, words, size))
+            kinds[rec.spec.kind].append(rec)
+        for same in (found for found in kinds.values() if len(found) > 1):
+            seen: list[tuple[str, frozenset[str], int]] = []
+            for rec in same:
+                words = tokens(rec.spec.content)
+                size = len(words)
+                for other, theirs, n in seen:
+                    few, many = (size, n) if size < n else (n, size)
+                    if (few / many if many else 0.0) >= alike and likeness(theirs, words) >= alike:
+                        self._versions[rec.id].add(other)
+                        self._versions[other].add(rec.id)
+                seen.append((rec.id, words, size))
 
     def version_class(self, record_id: str) -> frozenset[str]:
         seen, todo = {record_id}, [record_id]

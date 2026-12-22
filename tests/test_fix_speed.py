@@ -464,6 +464,26 @@ def test_a_word_of_a_message_names_only_what_the_project_had_touched_before_it()
         assert world.reached([world.sessions["elsewhere"]], ABOUT) == frozenset()
 
 
+@pytest.mark.parametrize("build", [attested, cfg])
+@pytest.mark.parametrize("at, odd", [("content", 5), ("project", ["/p/app"]), ("project", []), ("write_session_id", {"a": 1})])
+def test_one_field_of_the_wrong_type_stops_no_label(tmp_path, build, at, odd):
+    """A log edited by hand, or written by another version. Each of these gave labels before."""
+    lg = Ledger()
+    lg.start("s0", **{**UV, "project": odd if at == "project" else "/p/app"})
+    lg._ev(Kind.ASSISTANT_MSG, Actor.MODEL, "s0", {"text": "done"})
+    lg.start("s1", **UV)
+    lg.undo("s1", odd if at == "write_session_id" else "s0")
+    said = lg.user_msg("s1", f"From now on, {RULE}.")
+    lg.propose("s1", "r1", kind=RecordKind.CONSTRAINT, content=RULE)
+    lg.link("r1", said, statement={"quote": RULE, "marker": "From now on"})
+    lg.propose("s1", "r2", content=odd if at == "content" else "a fact")
+    lg.link("r1", lg.exit("s1", 1), "counter")
+    if at == "project" and not odd:  # as in a session with no project
+        wrote = lg.write("s0", "calc.py")
+        assert project(lg.events).file_of(wrote) == "file:calc.py"
+    assert label(project(lg.events), build(ledger={"dir": str(tmp_path)}), lg.clock).by_id["r1"].valid
+
+
 def test_a_command_is_taken_apart_as_a_shell_does():
     r = random.Random(5)
     pieces = ["a", "b c", " ", "\t", "\n", "'", '"', "\\", "#", "-m", "é", "\x0b", "\u3000", "$", "uv run ", "\r", "''", '\\"']

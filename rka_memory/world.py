@@ -224,7 +224,7 @@ class World:
         out = [session_id]
         for ev in self.session(session_id).events:
             write_session = ev.payload.get("write_session_id") if ev.kind in (Kind.USER_EDIT, Kind.USER_UNDO) else None
-            if write_session and write_session not in out:
+            if isinstance(write_session, str) and write_session and write_session not in out:
                 out.append(write_session)
         return out
 
@@ -351,7 +351,8 @@ class World:
     def _project_at(self, ev: Event) -> str | None:
         """The project of the event's session when the event was added: none before its start."""
         sess = self.sessions[ev.session_id]
-        return sess.state.project if sess.started is not None and not self.before(ev.id, sess.started.id) else None
+        # `or None`: a log edited by hand can hold an empty list there, which no table takes.
+        return (sess.state.project or None) if sess.started is not None and not self.before(ev.id, sess.started.id) else None
 
     def file_of(self, ev: Event) -> str | None:
         """The one anchor in `touches` that a file tool or a write has, read from the event alone."""

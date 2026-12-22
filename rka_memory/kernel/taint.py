@@ -85,7 +85,9 @@ def _marks(ev: Event, blobs: Path | None, unread: list[str]) -> frozenset[bytes]
 
 def _project(world: World, ev: Event) -> str | None:
     session = world.sessions.get(ev.session_id)
-    return session.state.project if session is not None else None
+    project = session.state.project if session is not None else None
+    # A log edited by hand can hold anything there, and one odd start must not stop every label.
+    return project if project is None or isinstance(project, str) else repr(project)
 
 
 class Recall(Protocol):
