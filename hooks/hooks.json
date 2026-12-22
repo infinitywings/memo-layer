@@ -22,7 +22,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Grep|Glob|NotebookRead",
+        "matcher": "^(Bash|Write|Edit|MultiEdit|NotebookEdit|Read|Grep|Glob|NotebookRead|Monitor|PowerShell|mcp__.*)$",
         "hooks": [
           {
             "type": "command",

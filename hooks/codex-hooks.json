@@ -22,7 +22,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "^(Bash|shell|local_shell|exec_command|apply_patch)$",
+        "matcher": "^(Bash|shell|local_shell|exec_command|apply_patch|mcp__.*)$",
         "hooks": [
           {
             "type": "command",

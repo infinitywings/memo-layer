@@ -232,15 +232,18 @@ the background when a session ends.
   or `reject <record-id> <reason>` in a terminal. The CLI's verdict
   commands refuse to run without a terminal, so an agent cannot run them.
 
-- **What the agent may not do.** Once installed, a hook denies the agent's
-  tools the `~/.rka-memory` directory and every `rka-memory` command except
-  `rka-memory doctor`. The agent uses the MCP tools instead.
+- **What the agent may not do.** Once installed, a hook denies a tool call
+  that names the `~/.rka-memory` directory, and every `rka-memory` command
+  except `rka-memory doctor`. The agent uses the MCP tools instead. This stops
+  the plain cases only: a search that starts in the home directory still reads
+  the log, and so does a command that spells the path another way.
 
 - **What the trial does not protect.** Installed as a plugin, rka-memory
   cannot stop the agent's own shell commands from writing to
   `~/.rka-memory`, so a prompt-injected agent could forge ledger events.
   The hardened install (`rka-memory install-hooks --harden`, in
-  docs/MANUAL.md) adds an OS-level sandbox rule against that in Claude Code.
+  docs/MANUAL.md) adds an OS-level sandbox rule against writing in Claude
+  Code. The agent can still read the log there.
 
 ## Upgrade from 0.1.0
 
