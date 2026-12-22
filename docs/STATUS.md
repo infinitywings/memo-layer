@@ -1,4 +1,4 @@
-# Where the project stands (2026-12-14)
+# Where the project stands (2026-12-22)
 
 A map for someone picking the project up. Each line points to the document that holds the detail. Numbers are quoted from those documents.
 
@@ -9,7 +9,7 @@ A memory layer for coding agents in which a record reaches the agent only when e
 | Design | Document | State |
 |---|---|---|
 | v2, threshold validation | [DESIGN_V2.md](DESIGN_V2.md) | Built, and kept for comparison. Tests of it carry the marker `threshold`; the suite runs under v3. |
-| v3, attested validation: the user's typed words (U), the output of the user's check (X), never what the agent's actions shape (A) | [DESIGN_V3.md](DESIGN_V3.md) | Built, and run live in E2 to E9. |
+| v3, attested validation: the user's typed words (U), the output of the user's check (X), never what the agent's actions shape (A) | [DESIGN_V3.md](DESIGN_V3.md) | Built, and run live from E2 on. |
 | v4 | [DESIGN_V4.md](DESIGN_V4.md) | Decided 2026-12-04 and 05. Built: records the runner proposes for the user's confirm (D1), the status report for the first retry (D7). Removed: the gloss and the `half` centre (D4). Withdrawn: working rules and the replay trial (Section 5). Kept by the PI's decision: the threshold mode. |
 
 Work happens on `release/0.1`, and `main` follows it. The package version is 0.2.0.
@@ -31,6 +31,13 @@ Every experiment from E2 on has a document with its registration, predictions, d
 | [E7](E7.md) | Which part of the notepad's notes solved E6's hard task | A memo of a solved sibling task, 5 of 5. Not the general rule, 0 of 10 | Opus 5.5 |
 | [E8](E8.md) | Does the runner's failure sentence help the first retry | 41 of 44 against 25 of 44. The status report was built from this | Opus 5.5 |
 | [E9](E9.md) | After a hidden failure, who writes the memory | A model's diagnosis is wrong in 25 of 41, is acted on, persists, and costs no solved task. The runner's sentence carries the gain whoever passes it on: 40 and 39 of 41 against 21 and 24. 254 sessions | Opus 5.5 |
+| [E10](E10.md) | E9 on more tasks and three models | The information in a report of a hidden failure helps the next try on every model, by 27 to 43 points. About two in three of the models' own diagnoses are wrong, and wrong ones are acted on. Who words the report, what a wrong note costs, and whether leaving notes out pays: undetermined. 1,490 sessions | Haiku, Sonnet, Opus 5.5 |
+| [E11](E11.md) | The gate against a plain failure log and Dynamic Cheatsheet, on E5's streams | With E14's words the gate passes 100%, before them 88%. The log passes 97% and the cheatsheet 99%, so by the registered rule the gate adds nothing over the log on what a check says. The log carries the user's own rule in 7% of sessions, the gate in 100%. 720 sessions | Opus 5.5 |
+| E12 | E10 on public repositories | In preparation. Not registered, nothing run | |
+| [E13](E13.md) | Do independent sessions that name the same cause make it more likely true | Not shown. The first cause that three sessions agreed on was wrong on 6 of 8 tasks. By the registered rule undetermined | Haiku and others |
+| [E14](E14.md) | One true sentence, as a note and as what the user's tests reported | On calc, 0% to 24% as a note and 100% as the user's test that a change must pass, on every model. The product uses those words now. 782 sessions | Haiku, Sonnet, Opus 5.5 |
+| [E15](E15.md) | The same with a false sentence | Followed in 0% to 14% as a sourced note, and in 80% to 100% as the user's words or test. So only what code has matched to the user's own act may carry those labels. 459 sessions | Haiku, Sonnet, Opus 5.5 |
+| [E16](E16.md) | E14 and E15 on another vendor's models, in two other harnesses | Registered 2026-12-22, running | gpt-6.2-sol, gpt-6-luna, gpt-6.3-astra |
 
 E0b, E0d and E1 came before the documents began. Their scripts are `scripts/e0b_*.py`, `scripts/e0d_sequential_rule.py` and `scripts/e1_analysis.py`, and their history is in the RKA project's journal.
 
@@ -44,8 +51,9 @@ E0b, E0d and E1 came before the documents began. Their scripts are `scripts/e0b_
 
 ## Open
 
-- **What the results show so far.** The gain comes from information the agent had no other way to get: the runner's sentence about a hidden failure (E8, E9), the user's own tests (E5). A model that passes the same sentence on loses little. Harm to outcomes is shown only for planted false claims (E2, E4). E8 and E9 rest on five tasks and one model, and [E10](E10.md) repeats them on more.
-- **Baselines.** No published memory system has been run on our streams. E9's writer uses Reflexion's prompt, without the test output Reflexion was built for. [E11](E11.md) is to run Dynamic Cheatsheet and a plain log of past failures.
+- **What the results show so far.** The gain comes from information the agent had no other way to get: the runner's sentence about a hidden failure (E8, E9), the user's own tests (E5), and E10 repeats this on three models. A model that passes the same sentence on loses little. Whether an agent acts on a line depends on who is said to stand behind it, more than on what it says (E14, E15): the label is what a memory has to protect. Harm to outcomes is shown only for planted false claims (E2, E4, E15).
+- **Baselines.** One published memory, Dynamic Cheatsheet, and a plain log of past failures have been run on our streams (E11). Both are at the ceiling there, so those streams cannot rank them. E9's writer uses Reflexion's prompt, without the test output Reflexion was built for.
+- **Wording.** In a trial of the product with Haiku, a pinned test whose message only described a table was met in 0 of 8 sessions, and one that said what a new function must do in 3 of 4. E14's 100% rests on one sentence. How much the user's wording matters is not measured, and the manual does not say it yet.
 - **Scale.** Two repositories and 19 tasks on the public benchmark. Another benchmark is separate work.
 - **Threshold mode.** Its removal needs 25 scenario files rewritten (DESIGN_V4 Section 6) and the 67 tests that label under it alone dropped.
 - **Not verified live.** The confirm path of a runner-proposed record with a real agent. The status report beside other records, or on a second model. Only the Claude Code adapter writes `tests_seen`; dsh and Codex are not wired.
@@ -53,7 +61,7 @@ E0b, E0d and E1 came before the documents began. Their scripts are `scripts/e0b_
 
 ## Running things
 
-- Tests: `uv sync`, then `uv run pytest -q`. 1404 tests. One of them calls `uv run` itself and fails where uv cannot write its cache.
-- Experiments E4 to E9 run the Claude Agent SDK under the user's Claude login, with `--work` pointing outside the repository. `scripts/e6_bench.py` exports the plugin from git HEAD, so commit before a run.
+- Tests: `uv sync`, then `uv run pytest -q`. 1451 tests. One of them calls `uv run` itself and fails where uv cannot write its cache.
+- Experiments E4 to E15 run the Claude Agent SDK under the user's Claude login, with `--work` pointing outside the repository. `scripts/e6_bench.py` exports the plugin from git HEAD, so commit before a run. E16 runs OpenAI models on a ChatGPT plan through `scripts/openai_plan.py`.
 - E6 to E9 need `workload-runs/e6/clbench` (the benchmark's data) and `workload-runs/e6/repos` (clones of the two repositories). The benchmark asks that its data stay out of training corpora, so nothing under `workload-runs/` is committed and no task text is quoted in documents.
 - The research record is the RKA project `memo-rka-agent`. Nothing from this repository may write to any other RKA project.
