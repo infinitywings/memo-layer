@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from rka_memory.config import ARMS
 from rka_memory.domain import clock_now, printable
@@ -157,21 +158,38 @@ def cmd_verdict(args) -> int:
         return _fail(f"unknown record {args.record_id}; nothing recorded")
     ev = mem.verdict(args.record_id, confirm=args.command == "confirm", reason=getattr(args, "reason", ""))
     moves = mem.gate()
-    remove_withdrawn(mem)
+    files = remove_withdrawn(mem, {args.record_id, *(m.payload.get("record_id") for m in moves)})
     _print({"event_id": ev.id, "moves": [m.payload for m in moves if m.payload.get("record_id") == args.record_id]})
+    for said in files:
+        print(f"rka-memory: {said}", file=sys.stderr)
     return 0
 
 
 def cmd_rkm(args) -> int:
-    """A typed rkm command from the user's own shell (rka_memory/commands.py)."""
-    from rka_memory.commands import CommandError, run
+    """A typed rkm command from the user's own shell (rka_memory/commands.py).
+    The words are text, options and all, except that asking for help must not
+    confirm a record, nor may an option of a command that takes no text."""
+    from rka_memory.commands import NO_TEXT, CommandError, run
     from rka_memory.service import CLI_SESSION
 
+    words = list(args.words)
+    verb = next((w for w in words if w != "--"), "").lower()
+    text_at = 3 if verb in ("update", "close") else 2  # after the verb, the id and a condition
+    dashes = words[: text_at + 1].index("--") if "--" in words[: text_at + 1] else None
+    # Before a `--` that ends the options; one further on belongs to the text (`npm test -- --watch`).
+    typed = words[:dashes]
+    if dashes is not None:
+        del words[dashes]
+    if {"-h", "--help"} & set(typed[: text_at + 1]):
+        args.show_help()
+        return 0
+    if verb in NO_TEXT and any(re.match(r"--?\w", w) for w in typed):
+        print(f"rka-memory: `rkm {verb}` takes no options; nothing recorded", file=sys.stderr)
+        return 2
     if not _has_a_terminal():
         return 2
 
     try:
-        words = args.words[1:] if args.words[:1] == ["--"] else args.words
         print(run(_memory(), "rkm " + " ".join(words), CLI_SESSION))
     except CommandError as err:
         print(str(err), file=sys.stderr)
@@ -470,7 +488,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("rkm", help="a typed amendment or verdict, e.g. `rka-memory rkm update r_x toolchain=pip new text`")
     # Everything after `rkm` is the user's text, words that look like options included.
     s.add_argument("words", nargs=argparse.REMAINDER)
-    s.set_defaults(fn=cmd_rkm)
+    s.set_defaults(fn=cmd_rkm, show_help=s.print_help)
 
     s = sub.add_parser("tests", help="`tests pin`: make the tests you wrote your check; `tests status`: the pin and what differs from it")
     s.add_argument("action", choices=["pin", "status"])

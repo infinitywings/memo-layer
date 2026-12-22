@@ -8,19 +8,25 @@ global `skills.dir`. A skill auto-loads only at L3 and only when every other
 scope field is enforced as well; otherwise it stays user-invocable and the
 scope-checked session packet carries it when it applies.
 
-Each exported directory carries a marker file that names its record. Only a
-real directory named after the record in its marker is ever rewritten, and
-only when this log holds that record is it removed, so neither a user's own
-skills, a copy of an exported one, nor another log's exports are touched. What
-goes is the files written here; a file the user added stays, with its directory.
+Each exported directory carries a marker file: its record, the log that wrote
+it, where, and a hash of the text. Only a real directory named after its
+record, which this log wrote, is rewritten or removed, so a user's own skills,
+a copy of an exported one that the user changed, and another log's exports are
+not touched. What goes is what was written here. A file the user added stays,
+with its directory. An edited SKILL.md is kept under another name, since what
+loads as a record's skill must be what the record says.
 Running the export twice changes nothing the second time.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
-from dataclasses import dataclass, field
+import uuid
+from collections.abc import Collection
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -38,6 +44,7 @@ MARKER = ".rka-memory"
 SKILL = "SKILL.md"
 IGNORE = ".gitignore"
 IGNORE_TEXT = "*\n"
+LOG_ID = "log_id"  # in the log's directory
 NAME_PATTERN = re.compile(r"[a-z0-9-]{1,64}")
 
 
@@ -134,14 +141,95 @@ def _roots(world: World, cfg: Config) -> list[Path]:
     return list(dict.fromkeys(roots))
 
 
-def _owner(target: Path) -> str | None:
-    """The record whose export this directory is, or None when it is not one:
-    a link, a directory without a marker, or a copy under another name."""
-    marker = target / MARKER
-    if target.is_symlink() or not target.is_dir() or not marker.is_file():
+@dataclass(frozen=True)
+class Marker:
+    """What an export says about itself: the record on the first line and the
+    rest as JSON on the second, which 0.1.1 did not write."""
+
+    record_id: str
+    log: str = ""
+    log_dir: str = ""
+    path: str = ""
+    sha256: str = ""
+
+    def text(self) -> str:
+        rest = asdict(self)
+        return f"{rest.pop('record_id')}\n{json.dumps(rest)}\n"
+
+
+def _marker(target: Path) -> Marker | None:
+    """The marker of an export, or None when the directory is not one: it has
+    no marker, or it is a copy under another name."""
+    path = target / MARKER
+    if not path.is_file():
         return None
-    record_id = marker.read_bytes()[:200].decode("utf-8", "replace").strip()
-    return record_id if skill_name(record_id) == target.name else None
+    record_id, _, rest = path.read_bytes()[:20_000].decode("utf-8", "replace").strip().partition("\n")
+    if skill_name(record_id) != target.name:
+        return None
+    try:
+        said = json.loads(rest)
+        return Marker(record_id, *(str(said[k]) for k in ("log", "log_dir", "path", "sha256")))
+    except (ValueError, KeyError, TypeError):
+        return Marker(record_id)
+
+
+def _log_id(directory: Path) -> tuple[str, str]:
+    """The id of the log in a directory and the directory it was given in, or empty."""
+    try:
+        name, _, given = (directory / LOG_ID).read_text(encoding="utf-8").strip().partition("\n")
+    except (OSError, ValueError):
+        return "", ""
+    return name, given
+
+
+def _sign(cfg: Config) -> tuple[str, str]:
+    """The id this log signs its exports with, and its directory. A copy of the
+    directory gets an id of its own while the original is still there: with the
+    same one, trying something on a copy would remove the real log's skills. A
+    log that was moved keeps its id."""
+    here = cfg.ledger_dir.resolve()
+    name, given = _log_id(here)
+    if given != str(here):
+        if not name or _log_id(Path(given))[0] == name:
+            name = uuid.uuid4().hex
+        _write(here / LOG_ID, f"{name}\n{here}\n")
+    return name, str(here)
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def _edited(target: Path, mark: Marker) -> bool:
+    """Whether SKILL.md is not what an export wrote. Without a hash, from
+    0.1.1, only a text that does not name the record any more is known not to be."""
+    skill = target / SKILL
+    if not skill.is_file():
+        return False
+    data = skill.read_bytes()
+    return _sha(data) != mark.sha256 if mark.sha256 else f"record_id: {mark.record_id}\n".encode() not in data
+
+
+def _not_ours(target: Path, mark: Marker, log: str, held: bool) -> str:
+    """Why this log leaves the export alone, or "". Its own are those it signed,
+    and those of a log that is gone, or of 0.1.1, when it holds the record."""
+    if mark.log != log:
+        if mark.log and _log_id(Path(mark.log_dir))[0] == mark.log:
+            return f"{target} was exported by the log in {mark.log_dir}, so it stays"
+        if not held:
+            by = f"a log that was in {mark.log_dir}" if mark.log else "a log it does not name"
+            return f"{target} was exported by {by}, and this one has no {mark.record_id}; delete it yourself if you do not want it"
+    if mark.path != str(target) and _edited(target, mark):
+        return f"{target} is a copy that you changed, so it stays; delete it yourself if you do not want it"
+    return ""
+
+
+def _set_aside(target: Path) -> str:
+    """Keep an edited SKILL.md under a name no harness loads, and say so."""
+    skill = target / SKILL
+    kept = target / f"SKILL.edited-{_sha(skill.read_bytes())[:8]}.md"
+    os.replace(skill, kept)
+    return f"you had changed {skill}, which is written from the record; your text is now in {kept.name} beside it"
 
 
 def _remove(target: Path) -> bool:
@@ -184,18 +272,28 @@ def _wanted(world: World, labels: Labels, cfg: Config, result: ExportResult) -> 
     return wanted
 
 
-def _export(target: Path, rec: RecordState, text: str, placement: Placement, result: ExportResult) -> None:
-    marker = target / MARKER
+def _export(target: Path, rec: RecordState, text: str, placement: Placement, signed: tuple[str, str], result: ExportResult) -> None:
     skill = target / SKILL
-    if target.exists() and _owner(target) != rec.id:
-        result.skipped.append({"record_id": rec.id, "reason": f"{target} exists and is not managed by rka-memory"})
-        return
-    if skill.is_file() and skill.read_bytes() == text.encode():
-        result.unchanged.append(str(target))
-        return
+    marker = Marker(rec.id, *signed, str(target), _sha(text.encode()))
+    if target.is_symlink() or target.exists():
+        old = None if target.is_symlink() else _marker(target)
+        if old is None or old.record_id != rec.id:
+            why = f"{target} exists and is not managed by rka-memory"
+        else:
+            why = _not_ours(target, old, marker.log, held=True)
+        if why:
+            result.skipped.append({"record_id": rec.id, "reason": why})
+            return
+        if _edited(target, old):
+            result.skipped.append({"record_id": rec.id, "reason": _set_aside(target)})
+        if skill.is_file() and skill.read_bytes() == text.encode():
+            if old != marker:
+                _write(target / MARKER, marker.text())
+            result.unchanged.append(str(target))
+            return
     target.mkdir(parents=True, exist_ok=True)
     # Marker first: a crash after it leaves a directory the next run still owns.
-    _write(marker, f"{rec.id}\n")
+    _write(target / MARKER, marker.text())
     if placement.project is not None:
         # Inside someone's repository: keep the generated skill out of git.
         _write(target / IGNORE, IGNORE_TEXT)
@@ -203,9 +301,10 @@ def _export(target: Path, rec: RecordState, text: str, placement: Placement, res
     result.written.append(str(target))
 
 
-def _remove_stale(world: World, cfg: Config, wanted: dict[Path, Any], result: ExportResult) -> None:
-    """Remove this log's exports that no record asks for any more. A record
-    this log does not hold belongs to another log that shares the directory."""
+def _remove_stale(world: World, cfg: Config, wanted: dict[Path, Any], log: str, result: ExportResult) -> None:
+    """Remove this log's exports that no record asks for any more, among them
+    those of a record that was taken out of the log by hand."""
+    links = []
     for root in _roots(world, cfg):
         try:
             targets = sorted(root.iterdir()) if root.is_dir() else []
@@ -215,16 +314,27 @@ def _remove_stale(world: World, cfg: Config, wanted: dict[Path, Any], result: Ex
         for target in targets:
             record_id = ""
             try:
-                record_id = "" if target in wanted else _owner(target) or ""
-                if not record_id:
+                mark = None if target in wanted else _marker(target)
+                if mark is None:
                     continue
-                if record_id not in world.records:
-                    why = f"{target} was exported by another log; delete it yourself if that log is gone"
+                record_id = mark.record_id
+                if target.is_symlink():
+                    links.append((target, record_id))
+                    continue
+                if why := _not_ours(target, mark, log, held=record_id in world.records):
                     result.skipped.append({"record_id": record_id, "reason": why})
-                elif _remove(target):
+                    continue
+                edited = _edited(target, mark)
+                if edited:
+                    result.skipped.append({"record_id": record_id, "reason": _set_aside(target)})
+                if _remove(target) or edited:
                     result.removed.append(str(target))
             except OSError as exc:
-                result.skipped.append({"record_id": record_id, "reason": f"cannot remove {target}: {_why(exc)}"})
+                result.skipped.append({"record_id": record_id, "reason": f"cannot remove {target}: {_why(exc)}; delete it yourself"})
+    in_use = {rec.id for rec, _ in wanted.values()}
+    for link, record_id in links:
+        if record_id not in in_use and (link / SKILL).exists():
+            result.skipped.append({"record_id": record_id, "reason": f"{link} is a link to a copy of this skill, so it stays; delete it yourself if you do not want it"})
 
 
 def export_skills(memory: Memory) -> ExportResult:
@@ -232,25 +342,32 @@ def export_skills(memory: Memory) -> ExportResult:
     nothing is written and earlier exports are removed: a harness that gets
     skills through its plugin (dsh) should not find them as files, which any
     session can read whatever its packet arm. A directory that cannot be read
-    or written is reported and the rest go on."""
+    or written is reported and the rest go on. One export runs at a time, so
+    that none takes another's half-written skill for one the user edited."""
     cfg = memory.cfg
-    world = memory.world()
-    labels = memory.labels(world)
     result = ExportResult()
-    wanted = _wanted(world, labels, cfg, result)
-    for target, (rec, placement) in wanted.items():
-        try:
-            _export(target, rec, render(rec, world, labels, cfg, placement), placement, result)
-        except OSError as exc:
-            result.skipped.append({"record_id": rec.id, "reason": f"cannot write {target}: {_why(exc)}"})
-    _remove_stale(world, cfg, wanted, result)
+    with memory.ledger.exclusive("export"):
+        world = memory.world()
+        labels = memory.labels(world)
+        signed = _sign(cfg)
+        wanted = _wanted(world, labels, cfg, result)
+        for target, (rec, placement) in wanted.items():
+            try:
+                _export(target, rec, render(rec, world, labels, cfg, placement), placement, signed, result)
+            except OSError as exc:
+                result.skipped.append({"record_id": rec.id, "reason": f"cannot write {target}: {_why(exc)}"})
+        _remove_stale(world, cfg, wanted, signed[0], result)
     return result
 
 
-def remove_withdrawn(memory: Memory) -> ExportResult:
+def remove_withdrawn(memory: Memory, record_ids: Collection[str]) -> list[str]:
     """Only the removals of an export: what a verdict runs, so that a skill the
-    user withdrew does not wait for the next mining to go."""
-    world = memory.world()
+    user withdrew does not wait for the next mining to go. Returns what the user
+    should hear about the skill files of `record_ids`: one that stays can still
+    be loaded."""
     result = ExportResult()
-    _remove_stale(world, memory.cfg, _wanted(world, memory.labels(world), memory.cfg, result), result)
-    return result
+    with memory.ledger.exclusive("export"):
+        world = memory.world()
+        wanted = _wanted(world, memory.labels(world), memory.cfg, ExportResult())
+        _remove_stale(world, memory.cfg, wanted, _sign(memory.cfg)[0], result)
+    return [s["reason"] for s in result.skipped if s["record_id"] in record_ids]

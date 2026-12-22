@@ -15,6 +15,7 @@ from pathlib import Path
 
 from rka_memory.config import Config
 from rka_memory.domain import Actor, Kind
+from rka_memory.ledger import core
 from rka_memory.service import Memory
 
 _ERROR_HEAD = re.compile(r"^--- (\S+) (\S+)$")
@@ -44,6 +45,14 @@ def _miner(cfg: Config) -> str:
         if shutil.which(cli):
             return f"auto -> {cli}_cli"
     return "auto -> none (neither the claude nor the codex CLI is on PATH)"
+
+
+def _sync(cfg: Config) -> str:
+    """The project and whether the last sync worked; not why it failed, which can name another project."""
+    if not cfg.core_project_id:
+        return "not configured"
+    failed = core.last_failure(cfg)
+    return f"project {cfg.core_project_id}" + (f"; the last sync failed at {failed}, and `rka-memory sync` typed by the user says why" if failed else "")
 
 
 def report(memory: Memory, now: datetime | None = None) -> list[str]:
@@ -78,6 +87,6 @@ def report(memory: Memory, now: datetime | None = None) -> list[str]:
         f"prompts: author {cfg.prompts_author}; logged {typed} typed by the user, {composed} composed by an application",
         f"skills: {cfg.skills_dir if cfg.skills_export_files else 'not exported'}"
         + (f" and {cfg.skills_codex_dir}" if cfg.skills_export_files and cfg.skills_codex_dir else ""),
-        f"RKA Core sync: {'project ' + cfg.core_project_id if cfg.core_project_id else 'not configured'}",
+        f"RKA Core sync: {_sync(cfg)}",
     ]
     return lines
