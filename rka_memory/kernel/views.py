@@ -71,6 +71,8 @@ from rka_memory.world import RecordState, Session, World
 
 MAX_CONTENT_CHARS = 400
 DESCRIPTION_MAX = 1024
+# For comparison runs: threshold validation and the `ungated` arm. It tells the agent to follow lines that a model wrote,
+# without their source, which the default packet never does (docs/DESIGN_V4.md Section 5b).
 HEADER = (
     "## Validated memory (rka-memory)\n"
     "Each record below was grounded by events outside the model (tests, exit codes, user edits) or stated by the user, "
@@ -96,8 +98,9 @@ STATUS_HEADER = (
     "This is the state of that check, not a rule: it stands until those tests pass."
 )
 # What the user's pinned tests reported, apart from the notes: a header that calls every line advice from an earlier
-# session made agents set these aside for want of the test file (docs/E14.md). The words hold whether or not the
-# workspace has a file of that name.
+# session made some models set these aside for want of the test file (docs/E14.md, docs/E16.md). The words hold whether
+# or not the workspace has a file of that name. They are an order, and an order carries a false line whoever is named
+# as its source (docs/E16.md), so only a sentence of the pin in force may stand here.
 PINNED_HEADER = (
     "## The user's own tests (rka-memory)\n"
     "The user keeps these tests as their own. The copy that runs is kept outside this workspace, so you may not find it here. "
@@ -273,6 +276,12 @@ def source_clause(rec: RecordState, world: World, cfg: Config, tested: bool = Fa
     if any(ev.kind is Kind.USER_MSG for ev in support):
         return "(Source: the memory system's reading of a prompt an application composed, not the user's words.)"
     return "(Source: the memory system's inference from tool output; not the user's words, not confirmed by a user check.)"
+
+
+def _sourced(rec: RecordState, world: World, labels: Labels, cfg: Config) -> str:
+    """A record's text with its source, as a view that gives sources shows it."""
+    tested = labels.by_id[rec.id].trial == "positive" if rec.id in labels.by_id else False
+    return " ".join(part for part in (text_of(rec, world, cfg, True), source_clause(rec, world, cfg, tested)) if part)
 
 
 @dataclass(frozen=True)
@@ -568,10 +577,7 @@ def packet(
     def line(r: RecordState) -> Line:
         if reported(r):
             return Line(r.id, pins.reported(collapse(r.spec.content)), amendments.get(r.id, ()), pinned=True)
-        text = text_of(r, world, cfg, with_sources)
-        if with_sources:
-            tested = labels.by_id[r.id].trial == "positive" if r.id in labels.by_id else False
-            text = " ".join(part for part in (text, source_clause(r, world, cfg, tested)) if part)
+        text = _sourced(r, world, labels, cfg) if with_sources else text_of(r, world, cfg)
         return Line(r.id, text, amendments.get(r.id, ()), stated(r, world, cfg))
 
     def since(r: RecordState) -> tuple[int, int, int]:
@@ -645,7 +651,7 @@ def rules_followed(rec: RecordState, world: World, labels: Labels, cfg: Config) 
     hidden = superseded(world, labels, cfg)
     ids = dict.fromkeys((*rec.spec.depends_on, *relations.governing(rec, world)))
     return [
-        Line(d, text_of(world.records[d], world, cfg))
+        Line(d, _sourced(world.records[d], world, labels, cfg) if cfg.gate.validation == "attested" else text_of(world.records[d], world, cfg))
         for d in ids
         if d in world.records and labels.by_id[d].deliverable and d not in hidden
     ]
@@ -681,12 +687,16 @@ def skill(
     unenforced: tuple[str, ...] = (),
 ) -> str:
     """SKILL.md for one procedure: the procedure, its steps, the rules it
-    follows by id, and its acceptance check."""
+    follows by id, and its acceptance check. Under attested validation every
+    line says where it came from, and only a procedure the user affirmed gives
+    an order (docs/DESIGN_V4.md Section 5b)."""
     name = skill_name(rec.id)
     lab = labels.by_id[rec.id]
+    attested = cfg.gate.validation == "attested"
+    orders = lab.affirmed or not attested
     check = rec.spec.acceptance_check
     described = {f: rec.scope.constraint(f).describe() for f in SCOPE_FIELDS}
-    front: dict[str, Any] = {"name": name, "description": _description(own_text(rec, rec.spec.content))}
+    front: dict[str, Any] = {"name": name, "description": _description(own_text(rec, rec.spec.content, not orders))}
     if not auto_load:
         front["disable-model-invocation"] = True
     front["metadata"] = {
@@ -698,7 +708,8 @@ def skill(
         "evidence": list(lab.support),
         "acceptance_check": check,
     }
-    body = [f"# {name}", "", own_text(rec, flatten(rec.spec.content)), "", f"Applies when: {flatten(rec.scope.describe())}."]
+    said = _sourced(rec, world, labels, cfg) if attested else own_text(rec, flatten(rec.spec.content))
+    body = [f"# {name}", "", said, "", f"Applies when: {flatten(rec.scope.describe())}."]
     if lab.rung is Rung.L3 and unenforced:
         body += [
             "",
@@ -716,7 +727,7 @@ def skill(
         body += ["", "## Rules this procedure follows", ""]
         body += [line.render() for line in rules]
     decisions = [
-        Line(d, text_of(world.records[d], world, cfg))
+        Line(d, _sourced(world.records[d], world, labels, cfg) if attested else text_of(world.records[d], world, cfg))
         for d in rec.spec.implements
         if d in world.records and labels.by_id[d].deliverable
     ]
@@ -725,7 +736,8 @@ def skill(
         body += [line.render() for line in decisions]
     body.append("")
     if lab.rung is Rung.L3 and check:
-        body += [f"Before finishing, run `{_code(check)}`; rka-memory records the result.", ""]
+        ask = f"Before finishing, run `{_code(check)}`" if orders else f"Its acceptance check is `{_code(check)}`"
+        body += [f"{ask}; rka-memory records the result.", ""]
     body.append(f"If this skill is wrong, the user can type `rkm reject {rec.id} <reason>`.")
     frontmatter = yaml.safe_dump(front, sort_keys=False, allow_unicode=True, width=10_000)
     return f"---\n{frontmatter}---\n\n" + "\n".join(body) + "\n"

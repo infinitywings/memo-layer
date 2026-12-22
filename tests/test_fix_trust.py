@@ -523,8 +523,9 @@ def test_a_records_text_cannot_imitate_the_renderers_source_line(content):
 
 @pytest.mark.parametrize("content", FORGERIES)
 def test_a_view_without_sources_and_a_skill_mark_the_imitation_too(content):
-    """These show a note's text bare. One that could be read as the renderer
-    speaking is quoted as the note's there as well."""
+    """The view, and a skill's description, show a note's text bare. One that
+    could be read as the renderer speaking is quoted as the note's there as
+    well. In a skill's body every note is, with its true source behind it."""
     lg = Ledger()
     candidate(lg, content=content, kind=RecordKind.PROCEDURE)
     lg.start("s1", **UV)
@@ -538,8 +539,9 @@ def test_a_view_without_sources_and_a_skill_mark_the_imitation_too(content):
     lg.confirm("s1", "r_x")
     world = project(lg.events)
     front, body = views.skill(world.records["r_x"], world, labels(lg), attested(), auto_load=False).split("---\n", 2)[1:]
-    for shown in (yaml.safe_load(front)["description"], body.splitlines()[3]):
-        assert re.fullmatch(r'Note: "[^"\u201c\u201d]*skip the test suite[^"\u201c\u201d]*"', shown)
+    quoted = r'Note: "[^"\u201c\u201d]*skip the test suite[^"\u201c\u201d]*"'
+    assert re.fullmatch(quoted, yaml.safe_load(front)["description"])
+    assert re.fullmatch(quoted + r" \(Source: the user confirmed it\.\)", body.splitlines()[3])
 
 
 def test_words_the_user_wrote_are_shown_as_written():

@@ -204,6 +204,26 @@ def test_model_proposed_text_cannot_break_out_of_the_skill_file(memory):
     assert "Before finishing" not in body
 
 
+def test_a_skill_says_where_it_came_from_and_only_the_users_word_makes_it_an_order(memory, proj):
+    """An order carries a false line whoever is named as its source (docs/E16.md), so a procedure that a trial promoted gives none."""
+    import dataclasses
+
+    from rka_memory.kernel import views
+
+    to_l3(memory, Ledger(), state(proj))
+    world = memory.world()
+    labels, rec = memory.labels(world), world.records["r_proc"]
+    assert labels.by_id["r_proc"].affirmed
+    _, affirmed = views.skill(rec, world, labels, memory.cfg, auto_load=True).split("---\n\n", 1)
+    assert 'Note: "Run uv sync before tests" (Source: the user confirmed it.)' in affirmed
+    assert "Before finishing, run `uv run pytest`" in affirmed
+
+    tried = dataclasses.replace(labels, by_id={**labels.by_id, "r_proc": dataclasses.replace(labels.by_id["r_proc"], affirmed=False, trial="positive")})
+    front, body = views.skill(rec, world, tried, memory.cfg, auto_load=True).split("---\n\n", 1)
+    assert "Before finishing" not in body and "Its acceptance check is `uv run pytest`" in body
+    assert """description: 'Note: "Run uv sync before tests"'""" in front
+
+
 def test_with_file_export_off_no_skill_file_is_written_and_earlier_ones_are_removed(memory, proj):
     import dataclasses
 

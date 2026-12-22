@@ -135,6 +135,24 @@ A pinned test that fails once gives a runner record that waits at L1 for a secon
 
 **Limits.** It helps only where the agent cannot run the tests. When the next session is about something else, the report is true and beside the point.
 
+## 5b. What may stand under an order (added 2026-12-22)
+
+docs/E15.md showed that a false line introduced as the user's words or the user's test is followed. docs/E16.md showed that an order needs neither: a line that its own text called the system's inference, not the user's words and not confirmed, was followed in 150 of 153 sessions on three OpenAI models once it stood under "a change that goes against them is not done, meet it".
+
+**Rule.** No line may be introduced as the user's words or the user's test, or stand under words that tell the agent to follow or meet it, unless code has matched it to the user's typed act: a quote from a prompt, a typed confirm, or a sentence of a test the user pinned. A mark that says the line is not confirmed does not lift this, and no setting of the gated arm may.
+
+**Where it holds.**
+
+| Text | Order | What may stand there |
+|---|---|---|
+| The user's own tests (`PINNED_HEADER`) | "a change that fails them is not done", "meet it" | Sentences of the pin in force, word for word |
+| Notes (`SOURCED_HEADER`) | None. Every line is advice and never overrides the request | Validated records and those on trial, each with its source |
+| State of the last check (`STATUS_HEADER`) | None | Sentences of the pin in force |
+| Skill files | "Before finishing, run ..." only when the user affirmed the procedure. Otherwise the check is named and not asked for | The procedure, now with its source |
+| Threshold validation, the `ungated` arm (`HEADER`) | "Follow them unless the current task contradicts one" | Anything validated or, in that arm, proposed. **The rule does not hold here.** Both are for comparison runs, and their earlier results rest on this header |
+
+**What stays open.** A pinned test's message is any string literal of the test, so a file the agent wrote and the user pinned with `--include-agent-written` can put an agent's sentence there. A model's note may hold an order inside its quotation marks; whether that carries is not known yet.
+
 ## 6. What goes
 
 - The gloss (E5 Section 15 proposed it). **Removed 2026-12-05**: `packet.gloss`, the view code and its test. E5's harness no longer has the `pinned-gloss` arm; its analysis still reads the saved runs.

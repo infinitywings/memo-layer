@@ -51,6 +51,7 @@ Follow "Upgrade" in [INSTALL.md](INSTALL.md), start new sessions, and run `rka-m
 - A pinned check passes only when pytest reports that every test it took from your files ran and none failed. A run that ends with 0 without showing this gives no result. A skip in a pinned file is no failure; one raised by code you did not pin leaves the check without a result. Your own `checks.outcome.command` still passes by its exit code.
 - `tests pin` refuses a path that holds no test file and keeps the pin you have, leaves out tests that an agent wrote, and says when the check cannot run and what to add. `tests status` says how the last check ended and why.
 - A cancelled or timed-out check leaves no running tests and no copy of the project. Files that cannot be read no longer stop it; they are left out and listed.
+- A skill file says where the procedure and each rule in it came from. It asks the agent to run the acceptance check only when you confirmed the procedure; otherwise it names the check.
 - Comparing a project's test files after each shell command takes 0.04 s instead of over 1 s for 20,000 files.
 
 ### Trials
