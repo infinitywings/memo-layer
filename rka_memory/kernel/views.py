@@ -63,7 +63,7 @@ from rka_memory.domain import (
     testimony,
 )
 from rka_memory import pins
-from rka_memory.kernel.evidence import affirmation, counted, statement
+from rka_memory.kernel.evidence import affirmation, counted, pinned_sentences, statement
 from rka_memory.kernel.labels import DELIVERABLE, Labels, valid
 from rka_memory.miner.dedup import in_users_words
 from rka_memory.skills.gate import skill_name
@@ -214,9 +214,14 @@ def check_printed(rec: RecordState, world: World, cfg: Config) -> bool:
     return _quoted_from(rec, world, cfg, Integrity.CHECK)
 
 
-def pinned_test(rec: RecordState, world: World, cfg: Config) -> bool:
-    """The record is what a test the user pinned reported, in the runner's words."""
-    return flatten(rec.spec.content).startswith(pins.PREFIX) and not stated(rec, world, cfg) and check_printed(rec, world, cfg)
+def pinned_test(rec: RecordState, world: World, cfg: Config, *projects: str | None) -> bool:
+    """The record is what a test the user pinned in one of `projects` reported,
+    and nothing more: its text is, word for word, a sentence of the pin in
+    force there. A message of the user's config may begin like one, and a
+    decision is shown with a reason that its writer chose."""
+    if rec.spec.kind is RecordKind.DECISION or stated(rec, world, cfg) or not check_printed(rec, world, cfg):
+        return False
+    return any(collapse(rec.spec.content) in pinned_sentences(world, world.pins[p]) for p in projects if p in world.pins)
 
 
 def text_of(rec: RecordState, world: World, cfg: Config, sourced: bool = False) -> str:
@@ -234,8 +239,9 @@ def text_of(rec: RecordState, world: World, cfg: Config, sourced: bool = False) 
     if stated(rec, world, cfg):
         return f'The user said: "{said}"'
     if check_printed(rec, world, cfg):
-        if said.startswith(pins.PREFIX):
-            return pins.reported(said)
+        if pinned_test(rec, world, cfg, *world.pins):
+            # Where no header says whose test it is and that it failed (`PINNED_HEADER`).
+            return f"{said}. It is one of the tests the user pinned as their own, run on the work earlier sessions left."
         return f'The user\'s own acceptance check, which you are not shown, printed: "{said}"'
     return own_text(rec, said, sourced)
 
@@ -556,12 +562,17 @@ def packet(
             and not r.spec.awaits_user
         ]
 
+    def reported(r: RecordState) -> bool:
+        return with_sources and pinned_test(r, world, cfg, state.project)
+
     def line(r: RecordState) -> Line:
+        if reported(r):
+            return Line(r.id, pins.reported(collapse(r.spec.content)), amendments.get(r.id, ()), pinned=True)
         text = text_of(r, world, cfg, with_sources)
         if with_sources:
             tested = labels.by_id[r.id].trial == "positive" if r.id in labels.by_id else False
             text = " ".join(part for part in (text, source_clause(r, world, cfg, tested)) if part)
-        return Line(r.id, text, amendments.get(r.id, ()), stated(r, world, cfg), with_sources and pinned_test(r, world, cfg))
+        return Line(r.id, text, amendments.get(r.id, ()), stated(r, world, cfg))
 
     def since(r: RecordState) -> tuple[int, int, int]:
         lab, proposed = labels.by_id[r.id], world.position[r.proposed.id]
@@ -581,7 +592,7 @@ def packet(
     kept: set[str] = set()
     omitted: list[str] = []
     used = estimate_tokens(SOURCED_HEADER if with_sources else HEADER) + estimate_tokens(replace(empty, status=report).render())
-    if with_sources and any(pinned_test(r, world, cfg) for r in selected):
+    if any(reported(r) for r in selected):
         used += estimate_tokens(PINNED_HEADER)
     for group in groups:
         cost = sum(estimate_tokens(line(r).render()) for r in group)
