@@ -62,13 +62,28 @@ def _real_home(path: str) -> str:
     return path
 
 
+def _made_from(binary: str) -> str | None:
+    """The directory of the interpreter a virtual environment says it was
+    made from: the first `home` in its pyvenv.cfg, the one Python reads. An
+    environment in the project is the agent's to write, so the line alone
+    shows nothing: an interpreter has to be there."""
+    try:
+        lines = Path(os.path.dirname(os.path.dirname(binary)), "pyvenv.cfg").read_text().splitlines()
+    except (OSError, ValueError):
+        return None
+    found = next((value.strip() for key, _, value in (line.partition("=") for line in lines) if key.strip().lower() == "home"), "")
+    if not os.path.isabs(found):
+        return None
+    return found if any(os.path.isfile(p) and os.access(p, os.X_OK) for p in Path(found).glob("python*")) else None
+
+
 def interpreter(python: str) -> list[str]:
     """The directories an interpreter needs to start: its environment, that
     of every link on the way to the real binary (a virtual environment's
     python is a link, and uv names an interpreter's directory by a link too),
-    and the one a virtual environment says it was made from. Where one of
-    them is or holds the home directory, only the directory with the binary
-    in it: `~/bin/python` must not show the whole home."""
+    and the one a virtual environment was made from (`_made_from`). Where one
+    of them is or holds the home directory, only the directory with the
+    binary in it: `~/bin/python` must not show the whole home."""
     todo, binaries = [os.path.abspath(shutil.which(python) or python), os.path.realpath(python)], []
     while todo and len(binaries) < 40:
         binary = _real_home(todo.pop(0))
@@ -77,13 +92,8 @@ def interpreter(python: str) -> list[str]:
         binaries.append(binary)
         if os.path.islink(binary):
             todo.append(os.path.normpath(os.path.join(os.path.dirname(binary), os.readlink(binary))))
-        try:
-            lines = Path(os.path.dirname(os.path.dirname(binary)), "pyvenv.cfg").read_text().splitlines()
-        except (OSError, ValueError):
-            lines = []
-        made_from = [line.partition("=")[2].strip() for line in lines if line.partition("=")[0].strip() == "home"]
-        todo += [os.path.join(folder, "python") for folder in made_from]
-        todo += [os.path.join(os.path.realpath(folder), "python") for folder in made_from]
+        if folder := _made_from(binary):
+            todo += [os.path.join(folder, "python"), os.path.join(os.path.realpath(folder), "python")]
     dirs: list[str] = []
     for binary in binaries:
         folder = os.path.dirname(binary)

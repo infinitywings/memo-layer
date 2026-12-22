@@ -470,17 +470,34 @@ child.wait()
 sys.exit(said)
 """
 
-# Removes a check's run directory, the copy of the project in it, once its
-# standard input closes: when the check is over, or its runner was killed. A
-# file that a dying command still wrote needs a second try.
+# Removes a check's run directory, the copy of the project in it, and then
+# those of older checks. It waits for a byte, which says that the check is
+# over, or for its standard input to close, which says that the runner was
+# killed. A command that is still dying may write once more, so a killed one
+# gets more tries; nobody waits for those. A directory without write
+# permission keeps its files, so each is opened first; no link is followed.
 CLEAR = """
 import os, shutil, sys, time
-os.read(0, 1)
-for _ in range(50):
-    shutil.rmtree(sys.argv[1], ignore_errors=True)
-    if not os.path.lexists(sys.argv[1]):
+over = os.read(0, 1)
+def open_up(folder):
+    try:
+        if not os.path.islink(folder):
+            os.chmod(folder, 0o700)
+    except OSError:
+        pass
+def remove(run):
+    open_up(run)
+    for folder, inside, _ in os.walk(run):
+        for name in inside:
+            open_up(os.path.join(folder, name))
+    shutil.rmtree(run, ignore_errors=True)
+    return not os.path.lexists(run)
+for _ in range(10 if over else 50):
+    if remove(sys.argv[1]):
         break
     time.sleep(0.1)
+for old in sys.argv[2:]:
+    remove(old)
 """
 
 
@@ -540,14 +557,15 @@ STALE_SECONDS = 86_400
 @contextlib.contextmanager
 def _run_directory(iso, prefix: str) -> Iterator[Path]:
     """A fresh directory for one check, gone when the check is, killed or not
-    (CLEAR). First, what one left there more than a day ago, as when the
-    machine went down, is removed."""
+    (CLEAR), and with it what one left there more than a day ago, as when
+    the machine went down."""
     if iso.dir:
         Path(iso.dir).mkdir(mode=0o711, parents=True, exist_ok=True)
     try:
         there = [d for d in os.scandir(iso.dir or tempfile.gettempdir()) if d.name.startswith((ISOLATION_RUN, OUTCOME_RUN))]
     except OSError:
         there = []
+    stale = []
     for old in there:
         try:
             info = old.stat(follow_symlinks=False)
@@ -555,25 +573,31 @@ def _run_directory(iso, prefix: str) -> Iterator[Path]:
             continue
         ours = stat.S_ISDIR(info.st_mode) and os.geteuid() in (0, info.st_uid)
         if ours and time.time() - info.st_mtime > STALE_SECONDS:
-            shutil.rmtree(old.path, ignore_errors=True)
+            stale.append(os.path.abspath(old.path))
     run = Path(tempfile.mkdtemp(prefix=prefix, dir=iso.dir)).resolve()
     with subprocess.Popen(
-        [sys.executable, "-I", "-S", "-c", CLEAR, str(run)], cwd="/", stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+        [sys.executable, "-I", "-S", "-c", CLEAR, str(run), *stale], cwd="/", stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL, start_new_session=True,
-    ):
+    ) as clear:
         try:
             yield run
         finally:
-            shutil.rmtree(run, ignore_errors=True)
+            with contextlib.suppress(OSError):
+                os.write(clear.stdin.fileno(), b".")
+
+
+def _not_set(cfg: Config) -> str | None:
+    iso = cfg.isolation
+    unset = [f"checks.isolation.{name}" for name, value in (("python", iso.python), ("confine", iso.confine)) if not value]
+    return f"{' and '.join(unset)} {'is' if len(unset) == 1 else 'are'} not set" if unset else None
 
 
 def cannot_run(cfg: Config, root: Path | None = None) -> str | None:
     """Why no check that runs project code can start here, in words for the
     user; None when nothing the runner can see is in the way."""
     iso = cfg.isolation
-    unset = [f"checks.isolation.{name}" for name, value in (("python", iso.python), ("confine", iso.confine)) if not value]
-    if unset:
-        return f"{' and '.join(unset)} {'is' if len(unset) == 1 else 'are'} not set"
+    if unset := _not_set(cfg):
+        return unset
     if shutil.which(iso.python) is None:
         return f"checks.isolation.python: {iso.python} is not a program"
     if iso.confine != confine.AUTO:
@@ -585,6 +609,18 @@ def cannot_run(cfg: Config, root: Path | None = None) -> str | None:
     if root is not None and any(Path(h).is_relative_to(root) for h in confine.homes()):
         return "checks.isolation.confine is auto, which keeps your home directory from the check, and this project holds it"
     return None
+
+
+def _not_started(cfg: Config, root: Path, nothing_to_run: str | None = None) -> dict[str, str] | None:
+    """What a check that cannot start logs of the reason, or None. `not
+    configured` is said only of what the user has not set, which is so
+    before a session begins. Anything else, such as an interpreter that is
+    gone, may be the session's own doing after its coin was tossed, so a
+    trial has to be able to tell the two apart."""
+    if unset := _not_set(cfg) or nothing_to_run:
+        return {"error": "not configured", "why": unset}
+    why = cannot_run(cfg, root)
+    return {"error": "could not start", "why": why} if why else None
 
 
 def try_out(cfg: Config, root: Path) -> str | None:
@@ -645,11 +681,13 @@ def _alone(python: str, framework: str, index: int, test_id: str, work: Path, ru
 # The project's copy, made inside the confinement with the agent's rights, so
 # a file swapped for a link to something the agent cannot read is not copied:
 # the project without caches, venvs or links that lead out of it. What cannot
-# be read (another user's database files) or is no file at all (a socket, a
-# named pipe) is left out and named in the last line printed; a failure to
-# write the copy still fails the check.
+# be read (another user's database files), is no file at all (a socket, a
+# named pipe) or vanishes meanwhile (a dev server's temporary files) is left
+# out and named in the last line printed; a failure to write the copy still
+# fails the check. Every directory of the copy is writable: the pinned tests
+# go back into it.
 COPY_PROJECT = (
-    "import json, os, shutil, stat, sys\n"
+    "import errno, json, os, shutil, stat, sys\n"
     "from pathlib import Path\n"
     "root, work, skip = Path(sys.argv[1]), Path(sys.argv[2]), set(json.loads(sys.argv[3]))\n"
     "real, left = root.resolve(), []\n"
@@ -671,7 +709,18 @@ COPY_PROJECT = (
     "    return True\n"
     "def ignore(d, names):\n"
     "    return {n for n in names if n in skip or out(Path(d) / n)}\n"
-    "shutil.copytree(root, work, ignore=ignore, symlinks=True)\n"
+    "try:\n"
+    "    shutil.copytree(root, work, ignore=ignore, symlinks=True)\n"
+    "except shutil.Error as failed:\n"
+    "    for src, dst, why in failed.args[0]:\n"
+    "        if why not in [str(OSError(e, os.strerror(e), src)) for e in (errno.ENOENT, errno.EACCES)]:\n"
+    "            raise\n"
+    "        left.append(Path(src).relative_to(root).as_posix())\n"
+    "work.chmod(0o755)\n"
+    "for d, inside, _ in os.walk(work):\n"
+    "    for p in (Path(d) / n for n in inside):\n"
+    "        if not p.is_symlink():\n"
+    "            p.chmod(p.stat().st_mode | 0o700)\n"
     "print(json.dumps(sorted(left)))\n"
 )
 
@@ -766,8 +815,8 @@ def main(report, project, args):
 
         @pytest.hookimpl(optionalhook=True)
         def pytest_xdist_node_collection_finished(self, node, ids):
+            seen["parallel"] = True
             seen["taken"] += [name(i) for i in ids]
-            seen["read"] += {name(i).split("::")[0] for i in ids}
 
         def pytest_runtest_logreport(self, report):
             test, how = name(report.nodeid), report.outcome
@@ -839,9 +888,10 @@ class NothingToPin(ValueError):
 
 def without_tests(payload: dict, only: Iterable[str], cfg: Config) -> list[str]:
     """The paths, of those the user gave, under which the pin would hold no
-    test; `.` for the whole project when they gave none. A Python file counts
-    by the tests in it, any other test file by its name."""
-    holding = [rel for rel in payload["files"] if kind_of(rel, cfg) == "test" and (payload["tests"].get(rel) or not rel.endswith(".py"))]
+    test file; `.` for the whole project when they gave none. A file counts
+    by its name: tests can be inherited, or made when the file runs, and
+    only pytest knows for certain."""
+    holding = [rel for rel in payload["files"] if kind_of(rel, cfg) == "test"]
     return [p for p in list(only) or ["."] if not any(PurePosixPath(rel).is_relative_to(PurePosixPath(p)) for rel in holding)]
 
 
@@ -958,8 +1008,8 @@ def isolation_event(
     is copied: False when another session may have changed it by then."""
     iso = cfg.isolation
     payload: dict = {"check": "modification", "on": "isolation", "passed": False, "tests": 0, "failed": [], "paths": []}
-    if why := cannot_run(cfg, root):
-        payload |= {"paths": sorted(added), "error": "not configured", "why": why}
+    if stopped := _not_started(cfg, root):
+        payload |= {"paths": sorted(added), **stopped}
     else:
         try:
             with _run_directory(iso, ISOLATION_RUN) as run:
@@ -1005,21 +1055,23 @@ def outcome_events(
     defaults to pytest over the pinned tests, and each pinned test the output
     reports failed is added to the output as the sentence that may attest a
     record. The user's command passes when it exits 0; the default one must
-    also show that the pinned tests ran (RUN_PINNED). The verdict is a runner
-    check; what the command printed is an observation of the environment the
-    miner may cite. Without an interpreter and a confinement command nothing
-    runs and the check fails; any error of the runner fails it too. When
-    `still_its`, asked once the project is copied, says that another session
-    may have changed it by then, there is no verdict: the check stays due."""
+    also show that the pinned tests ran (RUN_PINNED), and one that exits 0
+    without showing it gives no verdict: the check stays due. The verdict is
+    a runner check; what the command printed is an observation of the
+    environment the miner may cite. Without an interpreter and a confinement
+    command nothing runs and the check fails; any error of the runner fails
+    it too. When `still_its`, asked once the project is copied, says that
+    another session may have changed it by then, there is no verdict either."""
     iso, out = cfg.isolation, cfg.outcome
     payload: dict = {"check": "outcome", "passed": False}
     observed: dict | None = None
     pinned = bool(pin and pin.get("tests"))
     if pin:
         payload["pin"] = True
-    why = cannot_run(cfg, root) or (None if out.command or pinned else "checks.outcome.command is not set, and no Python test is pinned")
-    if why:
-        payload |= {"error": "not configured", "why": why}
+    nothing = None if out.command or pinned else "checks.outcome.command is not set, and no Python test is pinned"
+    unproven = False
+    if stopped := _not_started(cfg, root, nothing):
+        payload |= stopped
     else:
         try:
             with _run_directory(iso, OUTCOME_RUN) as run:
@@ -1056,7 +1108,7 @@ def outcome_events(
                     late = code is None
                     if not out.command:
                         code, doubt = _pinned_verdict(code, report, key, pin, root)
-                        error = f"exited with 0, but {doubt}" if doubt else None
+                        error, unproven = f"exited with 0, but {doubt}" if doubt else None, doubt is not None
                     said = pins.failed(printed, pin) if pin and code not in (0, None) else []
                     tail = "".join(f"\n{s}" for s in said)
                     observed = {"tool": OUTCOME_CHECK, "exit_code": code,
@@ -1072,6 +1124,11 @@ def outcome_events(
         payload["passed"] = error is None and observed is not None and observed["exit_code"] == 0
         if error:
             payload["error"] = error
+        if unproven:
+            # Neither a pass nor a failure of the user's tests. The code under test chose how the run ended, after
+            # the session's coin was tossed, so the check stays owed, which counts against a trial in both arms.
+            del payload["passed"]
+            payload["status"] = "due"
     verdict = Event.new(Kind.CHECK, Actor.RUNNER, session_id, payload, state_hash=state.hash(), id=event_id)
     if observed is None:
         return [verdict]

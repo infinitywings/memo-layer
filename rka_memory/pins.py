@@ -112,7 +112,9 @@ def doubt(run: Mapping[str, Any], pin: Mapping[str, Any], project: str) -> str |
     does not show that the pinned tests ran, or None. Pytest decides what in a
     pinned file is a test, and the user's pinned configuration may deselect
     some, so what is asked is: was each pinned test file read, did every test
-    pytest took from them end, and did none fail. A skip is no failure when a
+    pytest took from them end, and did none fail. A run over parallel workers
+    says which tests they took and not which files they read, so there the
+    first question is whether any test was taken. A skip is no failure when a
     pinned file or an installed package asked for it; one raised in the
     project's other code is the code under test excusing itself."""
     files, ended = pin.get("files") or {}, run["ended"]
@@ -130,12 +132,15 @@ def doubt(run: Mapping[str, Any], pin: Mapping[str, Any], project: str) -> str |
 
     if run["config"] and run["config"].startswith("/"):
         return f"pytest took its configuration from outside the project: {run['config']}"
-    if unread := [path for path, tests in sorted((pin.get("tests") or {}).items()) if tests and path not in run["read"]]:
+    unread = [path for path in sorted(pin.get("tests") or {}) if path not in run["read"]]
+    if unread and not run.get("parallel"):
         return f"pytest did not read {some(unread)}"
-    if left := [test for test in run["taken"] if test not in ended]:
+    if not run["taken"]:
+        return "pytest took no test"
+    if left := [test for test in dict.fromkeys(run["taken"]) if test not in ended]:
         return f"these tests did not run: {some(left)}"
     if bad := [test for test, how in ended.items() if how == "failed"]:
         return f"these tests failed: {some(bad)}"
     if excused := [test for test, place in run["skipped_at"].items() if own(place)]:
-        return f"code that is not pinned skipped {some(excused)}"
+        return f"code that is not pinned ({run['skipped_at'][excused[0]]}) skipped {some(excused)}"
     return None

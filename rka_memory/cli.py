@@ -172,6 +172,10 @@ def cmd_tests(args) -> int:
             return 1
         print(f"pinned {len(payload['files'])} files in {project}, {sum(len(t) for t in payload['tests'].values())} tests")
         _left_out(payload, sys.stdout)
+        if unnamed := [rel for rel, named in payload["tests"].items() if not named]:
+            print(f"  no test found by name: {', '.join(unnamed)}")
+            print("    inherited tests and tests made at run time still count, but the next session is not told the name of one that fails;")
+            print("    when pytest finds no test in any pinned file, the check fails")
         _say_if_it_cannot_run(mem.cfg, Path(project), payload, checks.try_out(mem.cfg, Path(project)))
         return 0
     pin = mem.world().pins.get(project)
@@ -184,6 +188,7 @@ def cmd_tests(args) -> int:
         now = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
         if now != sha:
             print(f"  {'missing' if now is None else 'differs from the pin'}: {rel}")
+    print(_last_check(mem.world(), project))
     _say_if_it_cannot_run(mem.cfg, Path(project), pin.payload, checks.cannot_run(mem.cfg, Path(project)))
     return 0
 
@@ -195,6 +200,25 @@ def _left_out(payload: dict, to) -> None:
         print(f"  left out, too large to keep: {rel}", file=to)
     for rel in payload["links"]:
         print(f"  left out, a link or a file outside the project: {rel}", file=to)
+
+
+def _last_check(world, project: str) -> str:
+    """How the project's latest check ended, in one line. One that gave no
+    result is reported to no session, so the user learns the reason here. It
+    can name files the agent made, so nothing in it may move the cursor."""
+    from rka_memory.domain import printable
+
+    last = next((e for e in reversed(world.checks) if e.payload.get("check") == "outcome" and world.state_of(e).project == project), None)
+    if last is None:
+        return "last check: none yet"
+    found = last.payload
+    how = "passed" if found.get("passed") else "failed" if "passed" in found else "no result"
+    why = [str(found[key]) for key in ("error", "why") if found.get(key)]
+    if "exit_code" in found:
+        why.append(f"exit code {found['exit_code']}")
+    if how == "no result" and not why:
+        why.append("it still runs, or was cut off")
+    return printable(f"last check: {last.ts}: {', '.join([how, *why])}")
 
 
 def _say_if_it_cannot_run(cfg, project: Path, pin, why: str | None) -> None:

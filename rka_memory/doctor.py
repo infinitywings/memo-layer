@@ -62,7 +62,8 @@ def _check(cfg: Config, world: World) -> str:
         return f"{what}, but it CANNOT RUN: {why}. The user can type `rka-memory tests status` in the project to see what to add"
     last = {e.session_id: e.payload for e in world.checks if e.payload.get("check") == "outcome"}.values()
     passed, never = sum(p.get("passed") is True for p in last), sum("passed" not in p for p in last)
-    return f"{what}; sessions checked: {len(last)}, {passed} passed, {len(last) - passed - never} failed, {never} without a result"
+    counts = f"{what}; sessions checked: {len(last)}, {passed} passed, {len(last) - passed - never} failed, {never} without a result"
+    return counts + ("; the user can type `rka-memory tests status` in the project to see why" if never else "")
 
 
 def report(memory: Memory, now: datetime | None = None) -> list[str]:

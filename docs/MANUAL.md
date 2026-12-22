@@ -50,7 +50,7 @@ These run in a terminal. The first three refuse to run without one, so an agent'
 | `rka-memory confirm <id>`, `rka-memory reject <id> "<reason>"` | The same verdicts from a terminal. Put the reason in quotes |
 | `rka-memory rkm ...` | Any of the typed commands above |
 | `rka-memory tests pin [paths]` | Marks tests you wrote as your check |
-| `rka-memory tests status` | Shows the pin, and files that differ from it |
+| `rka-memory tests status` | Shows the pin, files that differ from it, and how the last check ended |
 | `rka-memory status` | Every record and its level |
 | `rka-memory explain <id>` | A record's evidence, level history, relations and deliveries |
 | `rka-memory packet --cwd .` | What a session here would start with |
@@ -67,7 +67,7 @@ A pin tells rka-memory which tests are yours:
 rka-memory tests pin tests/
 ```
 
-When a session ends, a background process copies the project, puts your pinned version of the tests back over whatever the agent left, and runs them with pytest. It is a pass only when pytest reports that every test it took from your files ran and none failed; a skip is not a failure. A new session in the same project waits up to 10 seconds for a check that is still running, then starts without its result. The first failure gives the next session a report of which tests failed. The same failure in a second session becomes a validated record.
+When a session ends, a background process copies the project, puts your pinned version of the tests back over whatever the agent left, and runs them with pytest. It is a pass only when pytest reports that every test it took from your files ran and none failed. A skip in a pinned file is not a failure. A skip raised by code you did not pin leaves the check without a result, because the agent's code could excuse itself that way: keep a helper that skips tests under `tests/` and pin again. `rka-memory tests status` says how the last check ended and why. A new session in the same project waits up to 10 seconds for a check that is still running, then starts without its result. The first failure gives the next session a report of which tests failed. The same failure in a second session becomes a validated record.
 
 **Set a Python interpreter and a sandbox before you pin.** The tests run code the agent wrote, so without both keys the check does not run and each session logs it as `not configured`. The pin still opens trials: about half of your sessions, in every project that shares the log, then start with unconfirmed lessons that no check scores.
 
@@ -81,7 +81,7 @@ checks:
     confine: auto
 ```
 
-`confine: auto` uses bubblewrap on Linux (install the `bubblewrap` package) and `sandbox-exec` on macOS. The tests get no network, write only in the copy, and cannot read your log or your home directory, apart from the project and the interpreter. On Linux they also get an empty `/tmp` and `/run`. On macOS, services and files of other programs outside your home directory stay in reach. A test that needs a network, a database or a tool in your home directory fails there; for that, give a command of your own, which must run `<grants> -- <command>` with no more rights than the agent's tools.
+`confine: auto` uses bubblewrap on Linux (install the `bubblewrap` package) and `sandbox-exec` on macOS. The tests get no network, write only in the copy, and cannot read your log or your home directory, apart from the project and the interpreter. The agent can change an environment inside the project, such as `.venv`, and your tests then run with what it left there; one outside the project is the safer choice. On Linux they also get an empty `/tmp` and `/run`. On macOS, services and files of other programs outside your home directory stay in reach. A test that needs a network, a database or a tool in your home directory fails there; for that, give a command of your own, which must run `<grants> -- <command>` with no more rights than the agent's tools.
 
 `docker/dsh/confine.sh` is such a command, for the dsh image only. The `make up` stack sets both keys for you. `scripts/dsh-docker` uses your own `config.yaml` and does not.
 

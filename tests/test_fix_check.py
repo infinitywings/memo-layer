@@ -20,7 +20,7 @@ import yaml
 
 from rka_memory import cli, confine, doctor, pins
 from rka_memory import config as config_mod
-from rka_memory.domain import Actor, Kind, State
+from rka_memory.domain import Actor, Event, FieldConstraint, Kind, RecordKind, RecordSpec, Scope, State
 from rka_memory.kernel import trials
 from rka_memory.kernel.evidence import _matches, modified_sessions
 from rka_memory.ledger import checks, hooks
@@ -120,7 +120,7 @@ def test_the_bug_is_no_pass_whatever_the_agent_does_to_the_run(home, mutate, pin
     mem.pin_tests(str(root))
     mutate(root)
     verdict, observed = judge(mem, root)
-    assert verdict["passed"] is False
+    assert verdict.get("passed") is not True
     assert observed["exit_code"] != 0, "an observation with exit code 0 reads as a passing check"
 
 
@@ -130,7 +130,42 @@ def test_a_run_that_does_not_show_its_tests_says_why(home):
     mem.pin_tests(str(root))
     verdict, observed = judge(mem, root)
     assert verdict["error"] == "exited with 0, but pytest never reached its end, so the code under test ended the run"
+    assert (verdict["status"], "passed" in verdict) == ("due", False), "nobody saw the user's tests fail either"
     assert (observed["exit_code"], "failed" in observed) == (None, False)
+
+
+def on_trial(mem, root, verdicts):
+    """The trial of a record that was treated in every other session, where
+    each session's check logged what `verdicts` holds for its arm."""
+    spec = RecordSpec("r_x", RecordKind.PROCEDURE, "Always run make fmt first", Scope(project=FieldConstraint(frozenset({str(root)}))))
+    state = State(project=str(root))
+    mem.append(Event.new(Kind.RECORD_PROPOSED, Actor.MODEL, "m", {**spec.to_json(), "mined_from_session": "m"}))
+    for i in range(40):
+        arm, sid = ("treated", "withheld")[i % 2], f"s{i}"
+        mem.append(
+            Event.new(Kind.SESSION_START, Actor.RUNNER, sid, {"state": state.to_json()}, state_hash=state.hash()),
+            Event.new(Kind.TRIAL, Actor.RUNNER, sid, {"record_id": "r_x", "arm": arm, "q": 0.5, "coin": 0.1}),
+            hooks._due(sid, state),
+            Event.new(Kind.CHECK, Actor.RUNNER, sid, verdicts[arm], state_hash=state.hash()),
+            Event.new(Kind.SESSION_END, Actor.RUNNER, sid, {"reason": "other"}))
+    world = mem.world()
+    return trials.evaluate_sequential(world.records["r_x"], world, mem.cfg)
+
+
+def test_a_run_that_does_not_show_its_tests_helps_no_record_on_trial(home):
+    """The agent chooses how the process ends after the coin is tossed. Were
+    such a session a failure, the ones without the record would look worse."""
+    mem = configure(home)
+    root = make_project(home, code="import os\nos._exit(0)\n")
+    mem.pin_tests(str(root))
+    exited, _ = judge(mem, root)
+    (root / "calc.py").write_text(GOOD)
+    passed, _ = judge(mem, root)
+    (root / "calc.py").write_text(BAD)
+    failed, _ = judge(mem, root)
+    assert (passed["passed"], failed["passed"]) == (True, False)
+    trial = on_trial(mem, root, {"treated": passed, "withheld": exited})
+    assert (trial.status, trial.withheld) == ("open", (20, 20))
 
 
 def test_tests_that_failed_before_the_process_left_with_zero_are_reported_failed(home):
@@ -147,7 +182,7 @@ def test_a_configuration_above_the_copy_decides_nothing(home, options):
     root = make_project(home, tests=TESTS + "\n\ndef test_other():\n    pass\n")
     mem.pin_tests(str(root))
     (home / "runs" / "pytest.ini").write_text(f"[pytest]\naddopts = {options}\n")
-    assert judge(mem, root)[0]["passed"] is False
+    assert judge(mem, root)[0].get("passed") is not True
 
 
 FINE = {
@@ -157,6 +192,7 @@ FINE = {
     "a unittest skip": "import unittest\n" + TESTS + "\n\nclass TestU(unittest.TestCase):\n    def test_u(self):\n        self.skipTest('x')\n",
     "an expected failure": "import pytest\n" + TESTS + "\n\n@pytest.mark.xfail\ndef test_known():\n    assert False\n",
     "a fixture with a test's name": "import pytest\n" + TESTS + "\n\n@pytest.fixture\ndef test_client():\n    return 1\n\n\ndef test_uses(test_client):\n    assert test_client\n",
+    "tests from a class elsewhere": "import unittest\n" + TESTS + "\n\nclass Contract:\n    def test_kind(self):\n        assert self.kind\n\n\nclass TestList(Contract):\n    kind = list\n",
     "a class pytest does not take": TESTS + "\n\nclass TestHelper:\n    def __init__(self, x):\n        self.x = x\n\n    def test_x(self):\n        pass\n",
     "parameters": "import pytest\n" + TESTS + "\n\n@pytest.mark.parametrize('x', [1, 'a::b', '/'])\ndef test_p(x):\n    pass\n",
 }
@@ -215,9 +251,58 @@ def test_a_report_from_parallel_workers_is_read_too():
            "ended": {"tests/test_a.py::test_a": "passed"}, "skipped_at": {}}
     assert pins.doubt(run, pin, "/p") is None
     assert "did not read" in pins.doubt({**run, "read": []}, pin, "/p")
+    assert pins.doubt({**run, "read": [], "parallel": True}, pin, "/p") is None, "workers name the tests they took, not the files they read"
+    assert pins.doubt({**run, "read": [], "parallel": True, "taken": []}, pin, "/p") == "pytest took no test"
     installed = {**run, "ended": {"tests/test_a.py::test_a": "skipped"}}
     assert pins.doubt({**installed, "skipped_at": {"t": "/p/.venv/lib/python3.12/site-packages/helper.py"}}, pin, "/p") is None
     assert "not pinned" in pins.doubt({**installed, "skipped_at": {"t": "/p/src/calc.py"}}, pin, "/p")
+
+
+# What pytest-xdist's controller does (it is not installed here): it collects nothing itself, learns from
+# each worker which tests that one took, and hands on the reports the workers send.
+CONTROLLER = """
+import pytest
+from _pytest.reports import TestReport
+
+
+class Specs:
+    def pytest_xdist_node_collection_finished(self, node, ids):
+        pass
+
+
+def pytest_addhooks(pluginmanager):
+    pluginmanager.add_hookspecs(Specs)
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_collection(session):
+    return True
+
+
+@pytest.hookimpl(tryfirst=True)
+def pytest_runtestloop(session):
+    ids = ["tests/test_calc.py::test_add"]
+    for worker in range(2):
+        session.config.hook.pytest_xdist_node_collection_finished(node=worker, ids=ids)
+    session.testscollected = len(ids)
+    for when in ("setup", "call", "teardown")[:{phases}]:
+        session.config.hook.pytest_runtest_logreport(report=TestReport(ids[0], ("tests/test_calc.py", 3, "test_add"), {{}}, "passed", None, when))
+    return True
+"""
+
+
+@pytest.mark.parametrize("phases", [3, 1])
+def test_a_file_whose_tests_are_all_deselected_does_not_fail_a_parallel_run(home, phases):
+    mem = configure(home)
+    root = make_project(home, code=GOOD)
+    (root / "tests" / "conftest.py").write_text(CONTROLLER.format(phases=phases))
+    (root / "tests" / "test_slow.py").write_text("import pytest\n\n\n@pytest.mark.slow\ndef test_slow():\n    assert False\n")
+    mem.pin_tests(str(root))
+    verdict, observed = judge(mem, root)
+    if phases == 3:
+        assert (verdict.get("passed"), verdict.get("error")) == (True, None), observed["output"]
+    else:
+        assert verdict["error"] == "exited with 0, but these tests did not run: tests/test_calc.py::test_add"
 
 
 @pytest.mark.parametrize("name", [".pytest.ini", "pytest.toml", ".pytest.toml"])
@@ -340,6 +425,30 @@ def test_the_next_session_waits_a_moment_for_the_verdict_and_reports_it(home, sl
     assert (outcomes("s1")[-1]["passed"], outcomes("s2")) == (False, [])
 
 
+def test_the_next_session_does_not_wait_for_the_tests_to_be_run_alone(home):
+    """The verdict is in the log and the project is copied: nothing the next
+    session does can change the re-run, and its packet needs nothing more."""
+    configure(home, checks={"isolation": {"budget_seconds": 60}})
+    root, gate = make_project(home), home / "gate"
+    Memory.open().pin_tests(str(root))
+    hook("SessionStart", root, "s1", home, source="startup")
+    run = {"tool_name": "Bash", "tool_use_id": "t1", "tool_input": {"command": "pytest -q"}}
+    hook("PreToolUse", root, "s1", home, **run)
+    (root / "tests" / "test_new.py").write_text(SLOW.format(gate=str(gate)).removesuffix(TESTS))
+    hook("PostToolUse", root, "s1", home, **run, tool_response={"stdout": "2 passed in 0.1s", "stderr": "", "interrupted": False, "exitCode": 0})
+    hook("SessionEnd", root, "s1", home, reason="clear")
+    try:
+        reply, took = hook("SessionStart", root, "s2", home, source="clear")
+        assert f"- {FAILED}" in context(reply), "the verdict the packet needs was waited for"
+        assert took < hooks.START_WAIT_SECONDS
+        assert not [e for e in events("s1", Kind.CHECK) if e.payload.get("on") == "isolation"], "the re-run is still at work"
+    finally:
+        gate.touch()
+    settled("s1")
+    rerun = [e.payload for e in events("s1", Kind.CHECK)][-1]
+    assert (rerun["on"], rerun["tests"], rerun.get("error")) == ("isolation", 2, None), "it ran on what the first session left"
+
+
 def test_a_session_that_starts_before_the_verdict_neither_gets_nor_changes_it(home, slow, monkeypatch):
     root, gate = slow
     monkeypatch.setattr(hooks, "START_WAIT_SECONDS", 1.5)
@@ -455,7 +564,7 @@ def test_without_the_background_process_the_check_runs_inside_the_hook_as_before
 # 3. Nothing outlives a check.
 
 def pids(needle: str) -> list[int]:
-    out = subprocess.run(["ps", "-eo", "pid,args"], capture_output=True, text=True).stdout
+    out = subprocess.run(["ps", "-ww", "-eo", "pid,args"], capture_output=True, text=True).stdout
     return [int(line.split()[0]) for line in out.splitlines()[1:] if needle in line and int(line.split()[0]) != os.getpid()]
 
 
@@ -527,6 +636,32 @@ def test_the_next_check_removes_copies_older_than_a_day_and_only_those(home):
     assert (root / "calc.py").exists()
 
 
+def test_directories_without_write_permission_leave_nothing_behind(home):
+    """In the project, among a test's temporary files, and in a copy left there days ago."""
+    beside = home / "beside"
+    beside.mkdir()
+    locked = f"\n\ndef test_locked(tmp_path):\n    (tmp_path / 'link').symlink_to({str(beside)!r})\n    d = tmp_path / 'ro'\n    d.mkdir()\n    (d / 'f').write_text('x')\n    d.chmod(0o500)\n"
+    mem = configure(home)
+    root = make_project(home, code=GOOD, tests=TESTS + locked)
+    (root / "data" / "deep").mkdir(parents=True)
+    (root / "data" / "deep" / "a.txt").write_text("x")
+    old = home / "runs" / "rkm-outcome-old"
+    (old / "project" / "data").mkdir(parents=True)
+    (old / "project" / "data" / "a.txt").write_text("x")
+    for folder in (beside, root / "data" / "deep", root / "data", root / "tests", old / "project" / "data", old / "project"):
+        folder.chmod(0o555)
+    os.utime(old, (0, 0))
+    mem.pin_tests(str(root))
+    verdict, _ = judge(mem, root)
+    left = list((home / "runs").iterdir())
+    kept = beside.stat().st_mode & 0o777, (root / "data").stat().st_mode & 0o777
+    for folder in (root / "data" / "deep", root / "data", root / "tests"):
+        folder.chmod(0o755)
+    assert (verdict["passed"], verdict.get("error")) == (True, None)
+    assert left == []
+    assert kept == (0o555, 0o555), "only the copy is opened, and no link is followed out of it"
+
+
 def test_a_commands_own_exit_code_and_signal_are_kept(home):
     mem = configure(home)
     root = make_project(home)
@@ -562,6 +697,43 @@ def test_files_that_cannot_be_copied_are_left_out_and_listed(home, monkeypatch):
     assert (verdict["passed"], verdict.get("error"), verdict["not_copied"]) == (True, None, left)
     assert (rerun["passed"], rerun["tests"], rerun["not_copied"]) == (True, 1, left)
     assert sorted(again["tests"]) == ["tests/test_calc.py"]
+
+
+DURING_THE_COPY = """
+import os, shutil
+copyfile, scandir = shutil.copyfile, os.scandir
+def copying(src, dst, **kw):
+    if os.path.basename(src) == {name!r}:
+        {happens}
+    return copyfile(src, dst, **kw)
+def listing(folder="."):
+    if os.path.basename(folder) == "gone":
+        os.rmdir(folder)
+    return scandir(folder)
+shutil.copyfile, os.scandir = copying, listing
+"""
+
+
+def test_what_vanishes_while_the_project_is_copied_does_not_stop_the_check(home, monkeypatch):
+    """A dev server and an editor go on writing while the check runs in the background."""
+    mem = configure(home)
+    root = make_project(home, code=GOOD)
+    mem.pin_tests(str(root))
+    (root / "dist" / "gone").mkdir(parents=True)
+    (root / "dist" / "tmp1.js").write_text("x")
+    monkeypatch.setattr(checks, "COPY_PROJECT", DURING_THE_COPY.format(name="tmp1.js", happens="os.unlink(src)") + checks.COPY_PROJECT)
+    verdict, _ = judge(mem, root)
+    assert (verdict["passed"], verdict.get("error"), verdict["not_copied"]) == (True, None, ["dist/gone", "dist/tmp1.js"])
+
+
+@pytest.mark.parametrize("happens", ["raise OSError(28, 'No space left on device', src)", "raise PermissionError(13, 'Permission denied', dst)"])
+def test_a_copy_that_cannot_be_written_still_fails_the_check(home, monkeypatch, happens):
+    mem = configure(home)
+    root = make_project(home, code=GOOD)
+    mem.pin_tests(str(root))
+    monkeypatch.setattr(checks, "COPY_PROJECT", DURING_THE_COPY.format(name="calc.py", happens=happens) + checks.COPY_PROJECT)
+    verdict, _ = judge(mem, root)
+    assert verdict["passed"] is False and verdict["error"].startswith("copying the project exited with 1")
 
 
 def test_a_copy_that_fails_says_why(home):
@@ -655,14 +827,31 @@ def test_a_path_with_no_test_is_refused_and_the_old_pin_stands(home, at_a_termin
     assert pinned(root).id == before.id
 
 
-def test_a_project_without_tests_and_a_helper_without_tests_pin_nothing(home, at_a_terminal, capsys):
+def test_a_project_without_test_files_pins_nothing(home, at_a_terminal, capsys):
     configure(home)
     root = make_project(home)
-    (root / "tests" / "test_helpers.py").write_text("def make():\n    return 1\n")
-    assert cli.main(["tests", "pin", "tests/test_helpers.py", "--cwd", str(root)]) == 1
+    (root / "tests" / "helpers.py").write_text("def make():\n    return 1\n")
     (root / "tests" / "test_calc.py").unlink()
     assert cli.main(["tests", "pin", "--cwd", str(root)]) == 1
     assert "no test in" in capsys.readouterr().err and Memory.open().world().pins == {}
+
+
+@pytest.mark.parametrize("text", [
+    pytest.param("from contract import Contract\n\n\nclass TestImpl(Contract):\n    kind = list\n", id="inherited"),
+    pytest.param("from contract import Contract\nTestMade = type('TestMade', (Contract,), {'kind': list})\n", id="made when it runs"),
+])
+def test_a_file_whose_tests_have_no_name_in_it_is_pinned_with_a_note(home, at_a_terminal, capsys, text):
+    """Only pytest knows for certain what a file holds, so the name of the file decides."""
+    mem = configure(home)
+    root = make_project(home, code=GOOD)
+    (root / "tests" / "contract.py").write_text("from calc import add\n\n\nclass Contract:\n    def test_add(self):\n        assert add(1, 2) == 3\n")
+    (root / "tests" / "test_impl.py").write_text(text)
+    assert cli.main(["tests", "pin", "tests/test_impl.py", "--cwd", str(root)]) == 0
+    said = capsys.readouterr().out
+    assert "no test found by name: tests/test_impl.py" in said and "test_calc.py" not in said
+    assert judge(mem, root)[0]["passed"] is True
+    (root / "calc.py").write_text(BAD)
+    assert judge(mem, root)[0]["passed"] is False
 
 
 def test_test_files_in_other_languages_can_still_be_pinned(home, at_a_terminal, capsys):
@@ -710,6 +899,71 @@ def test_the_reasons_a_check_cannot_run_are_named(home, monkeypatch):
     cfg = config_mod.load(overrides={"checks": {"isolation": {"python": sys.executable, "confine": "auto"}}})
     assert checks.cannot_run(cfg, home / "proj") is None
     assert "holds it" in checks.cannot_run(cfg, home)
+
+
+def test_an_interpreter_the_session_removed_is_no_missing_setting(home):
+    """The agent can remove it after the coin is tossed. The session must
+    count in a trial all the same, so what the log says is not what it says
+    of a check the user never set up, which no trial scores."""
+    mem = configure(home)
+    root = make_project(home, code=GOOD)
+    (root / ".venv" / "bin").mkdir(parents=True)
+    python = root / ".venv" / "bin" / "python"
+    python.symlink_to(sys.executable)
+    mem = configure(home, isolation={"python": str(python), "confine": [passthrough(home)], "dir": str(home / "runs")})
+    mem.pin_tests(str(root))
+    shutil.rmtree(root / ".venv")
+    verdict, _ = judge(mem, root)
+    assert (verdict["passed"], verdict["error"]) == (False, "could not start")
+    assert verdict["why"] == f"checks.isolation.python: {python} is not a program"
+    rerun = checks.isolation_event(root, mem.cfg, "s", State(project=str(root)), ["tests/test_new.py"]).payload
+    assert (rerun["passed"], rerun["error"], rerun["why"], rerun["paths"]) == (False, "could not start", verdict["why"], ["tests/test_new.py"])
+    trial = on_trial(mem, root, {"treated": verdict, "withheld": verdict})
+    assert (trial.treated, trial.withheld) == ((20, 0), (20, 0))
+
+
+def test_a_check_with_nothing_to_run_is_not_configured(home):
+    mem = configure(home)
+    root = make_project(home)
+    (verdict,) = checks.outcome_events(root, mem.cfg, "s", State(project=str(root)))
+    assert (verdict.payload["passed"], verdict.payload["error"]) == (False, "not configured")
+    assert verdict.payload["why"] == "checks.outcome.command is not set, and no Python test is pinned"
+
+
+def test_the_users_own_skip_outside_the_pin_is_explained(home, at_a_terminal, capsys):
+    """The code under test may not excuse itself, and the runner cannot tell
+    it from the user's helper: the check gives no result, and says why."""
+    mem = configure(home)
+    uses = "from helpers import needs_gpu\n" + TESTS + "\n\ndef test_gpu():\n    needs_gpu()\n"
+    root = make_project(home, code=GOOD, tests=uses, helpers__py="import pytest\n\n\ndef needs_gpu():\n    pytest.skip('no GPU')\n")
+    assert cli.main(["tests", "pin", "--cwd", str(root)]) == 0
+    assert cli.main(["tests", "status", "--cwd", str(root)]) == 0
+    assert "last check: none yet" in capsys.readouterr().out
+    base = {"transcript_path": "", "cwd": str(root)}
+
+    def session(sid):
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(hooks, "spawn", lambda commands, log_path: hooks.finish_session(mem, commands[0][-1]))
+            hooks.on_session_start(mem, {**base, "session_id": sid, "source": "startup"})
+            hooks.on_session_end(mem, {**base, "session_id": sid, "reason": "other"})
+        capsys.readouterr()
+        assert cli.main(["tests", "status", "--cwd", str(root)]) == 0
+        return next(line for line in capsys.readouterr().out.splitlines() if line.startswith("last check: "))
+
+    why = "exited with 0, but code that is not pinned (helpers.py) skipped tests/test_calc.py::test_gpu"
+    assert session("s1").endswith(f": no result, {why}")
+    (line,) = [x for x in doctor.report(Memory.open()) if x.startswith("your check: ")]
+    assert "0 failed, 1 without a result; the user can type `rka-memory tests status` in the project to see why" in line
+    (root / "tests" / "helpers.py").write_text((root / "helpers.py").read_text())
+    (root / "helpers.py").unlink()
+    mem.pin_tests(str(root))
+    assert session("s2").endswith(": passed")
+    (root / "calc.py").write_text(BAD)
+    assert session("s3").endswith(": failed, exit code 1")
+    state = mem.world().sessions["s3"].state
+    mem.append(Event.new(Kind.CHECK, Actor.RUNNER, "s3", {"check": "outcome", "status": "due", "error": "skipped \x1b[2J"}, state_hash=state.hash()))
+    assert cli.main(["tests", "status", "--cwd", str(root)]) == 0
+    assert "no result, skipped \\x1b[2J" in capsys.readouterr().out, "a file name is the agent's, and the user reads it in a terminal"
 
 
 def test_a_pin_that_can_run_says_nothing_and_the_doctor_counts(home, at_a_terminal, capsys):
@@ -876,6 +1130,22 @@ def test_the_interpreters_own_directories_are_shown_and_never_the_whole_home(hom
     (base / "bin").mkdir()
     (base / "bin" / "python").write_text("")
     assert confine.interpreter(str(base / "bin" / "python")) == [str(base / "bin")]
+
+
+def test_a_line_in_the_environments_file_shows_no_directory_by_itself(home):
+    """An environment inside the project is the agent's to write."""
+    base = home / "home"
+    real, venv = base / ".local" / "python" / "bin", base / "proj" / ".venv"
+    for folder in (real, venv / "bin", base / ".ssh"):
+        folder.mkdir(parents=True)
+    (real / "python3.13").write_text("")
+    (real / "python3.13").chmod(0o755)
+    (base / ".ssh" / "python_key").write_text("x")
+    (venv / "bin" / "python").symlink_to(real / "python3.13")
+    shown = [str(venv), str(real.parent)]
+    for lines in (f"home = {real}\nhome = {base / '.ssh'}\n", f"home = {base / '.ssh'}\n", f"HOME = {base / '.ssh'}\nhome = {real}\n", f"home = {base / 'none'}\n"):
+        (venv / "pyvenv.cfg").write_text(lines)
+        assert confine.interpreter(str(venv / "bin" / "python")) == shown, lines
 
 
 def test_the_macos_profile_denies_first_and_grants_after(home):

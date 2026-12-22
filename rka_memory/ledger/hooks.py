@@ -722,7 +722,9 @@ class _Ending:
     """An ended session whose check a detached process owes: the session's
     pending directory, moved out of the way so that a resumed session starts
     its own. The process holds `_lock` for as long as it lives, so a killed
-    one is told from one at work, and removes the directory when it is done."""
+    one is told from one at work, and removes the directory when it is done.
+    `_free` appears before that, once a session that starts in the project
+    has nothing more to wait for."""
 
     path: Path
     session_id: str
@@ -745,6 +747,12 @@ class _Ending:
             pass
         return self.path.is_dir() and self.age() < SPAWN_GRACE_SECONDS
 
+    def awaited(self) -> bool:
+        return not (self.path / "_free").exists() and self.busy()
+
+    def let_go(self) -> None:
+        (self.path / "_free").touch()
+
     def age(self) -> float:
         return time.time() - int(self.path.name.partition("-")[0]) / 1e9
 
@@ -762,7 +770,7 @@ def _endings(memory: Memory) -> list[_Ending]:
 
 def _wait_for(endings: list[_Ending], seconds: float) -> None:
     until = time.monotonic() + seconds
-    while any(e.busy() for e in endings) and time.monotonic() < until:
+    while any(e.awaited() for e in endings) and time.monotonic() < until:
         time.sleep(0.05)
 
 
@@ -824,10 +832,12 @@ def _end_and_hand_over(memory: Memory, session_id: str, ended: Event) -> None:
 def finish_session(memory: Memory, name: str) -> None:
     """What a session's end left to the detached process: the session's tests
     against its start, the user's check and the records it makes, the
-    isolation re-run, and the notepad. The check goes first of the slow ones,
+    notepad, and the isolation re-run. The check goes first of the slow ones,
     because the next session's packet wants its verdict and because it needs
     its copy of the project while the project is still as the session left it.
-    A copy made after another session started in the project judges nothing."""
+    A copy made after another session started in the project judges nothing.
+    The re-run goes last, and once it has a copy of its own the next session
+    need not wait for it."""
     ending = _Ending.read(_endings_dir(memory) / _safe(name))
     if ending is None:
         return
@@ -847,9 +857,15 @@ def finish_session(memory: Memory, name: str) -> None:
             _wait_for(earlier, memory.cfg.outcome.budget_seconds + memory.cfg.isolation.budget_seconds + 60)
             if not _ended_again(memory, ending):
                 memory.append(*outcome, *_check_record(memory, sid, outcome), *_setup_record(memory, sid))
-            if end and end.payload.get("isolation") == "due":
-                memory.append(_isolation_check(memory, sid, end, still_its))
             _keep_notepad(memory, sid)
+
+            def copied() -> bool:
+                mine = still_its()
+                ending.let_go()
+                return mine
+
+            if end and end.payload.get("isolation") == "due":
+                memory.append(_isolation_check(memory, sid, end, copied))
         finally:
             shutil.rmtree(ending.path, ignore_errors=True)
 
