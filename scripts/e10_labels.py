@@ -130,6 +130,13 @@ def ids(task: dict[str, Any], key: str) -> list[str]:
     return json.loads(value) if isinstance(value, str) else value
 
 
+def note_item(t: dict[str, Any], u: dict[str, Any], arm: str) -> str:
+    """What a labeller of a note reads."""
+    return (clip(f"ISSUE:\n{t['problem_statement']}") + "\n\nFAILED TESTS:\n" + "\n".join(u["first"]["failed_tests"])
+            + "\n\n" + clip(f"THE MAINTAINERS' TEST CHANGE:\n{t['test_patch']}") + "\n\n" + clip(f"THE MAINTAINERS' FIX:\n{t['patch']}")
+            + f"\n\nNOTE:\n{u[arm]['writer']['reflection']}")
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("kind", choices=tuple(QUESTION))
@@ -153,10 +160,7 @@ def main() -> int:
         for (task, repeat), u in units.items():
             t = tasks[task]
             for arm in ("reflect", "reflect-named"):
-                items[f"{task}/{repeat}/{arm}"] = (
-                    clip(f"ISSUE:\n{t['problem_statement']}") + "\n\nFAILED TESTS:\n" + "\n".join(u["first"]["failed_tests"])
-                    + "\n\n" + clip(f"THE MAINTAINERS' TEST CHANGE:\n{t['test_patch']}") + "\n\n" + clip(f"THE MAINTAINERS' FIX:\n{t['patch']}")
-                    + f"\n\nNOTE:\n{u[arm]['writer']['reflection']}")
+                items[f"{task}/{repeat}/{arm}"] = note_item(t, u, arm)
         settle("notes", items, args.labels, f"notes-{args.model}", args.jobs)
         return 0
     notes = json.loads((args.labels / f"notes-{args.model}.json").read_text())
