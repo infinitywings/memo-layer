@@ -28,6 +28,12 @@ def sentence(name: str, path: str, literal: str | None = None) -> str:
     return collapse(f'{base}: "{literal}"' if literal else base)
 
 
+def reported(said: str) -> str:
+    """A `sentence` as a line under a header that has already said whose test it is and that it failed."""
+    test, failed, literal = said.removeprefix(PREFIX).partition(") failed")
+    return f"{test}){literal}" if failed else said
+
+
 def _literals(fn: ast.AST) -> list[str]:
     """The plain string literals a test holds, as its failure may print them.
     A piece of an f-string is not one: the rest of it is made at run time."""

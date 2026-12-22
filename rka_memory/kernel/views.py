@@ -95,6 +95,16 @@ STATUS_HEADER = (
     "When the last session in this project ended, the user's own tests were run on the change and the ones below failed. "
     "This is the state of that check, not a rule: it stands until those tests pass."
 )
+# What the user's pinned tests reported, apart from the notes: a header that calls every line advice from an earlier
+# session made agents set these aside for want of the test file (docs/E14.md). The words hold whether or not the
+# workspace has a file of that name.
+PINNED_HEADER = (
+    "## The user's own tests (rka-memory)\n"
+    "The user keeps these tests as their own. The copy that runs is kept outside this workspace, so you may not find it here. "
+    "They run on the change each session leaves, and they will run on yours: a change that fails them is not done. "
+    "On changes made in earlier sessions these failed. "
+    "Where one bears on what you change, meet it, even where the request does not mention it:"
+)
 MAX_STATUS = 12
 RECENT_SESSIONS = 3
 
@@ -204,6 +214,11 @@ def check_printed(rec: RecordState, world: World, cfg: Config) -> bool:
     return _quoted_from(rec, world, cfg, Integrity.CHECK)
 
 
+def pinned_test(rec: RecordState, world: World, cfg: Config) -> bool:
+    """The record is what a test the user pinned reported, in the runner's words."""
+    return flatten(rec.spec.content).startswith(pins.PREFIX) and not stated(rec, world, cfg) and check_printed(rec, world, cfg)
+
+
 def text_of(rec: RecordState, world: World, cfg: Config, sourced: bool = False) -> str:
     """A record's text as a view shows it: the user's words as their quote, a
     decision as its choice, the options it set aside and its reason, and what
@@ -220,7 +235,7 @@ def text_of(rec: RecordState, world: World, cfg: Config, sourced: bool = False) 
         return f'The user said: "{said}"'
     if check_printed(rec, world, cfg):
         if said.startswith(pins.PREFIX):
-            return f"{said}. It is one of the tests the user pinned as their own, run on the work earlier sessions left."
+            return pins.reported(said)
         return f'The user\'s own acceptance check, which you are not shown, printed: "{said}"'
     return own_text(rec, said, sourced)
 
@@ -261,8 +276,12 @@ class Line:
     targets: tuple[str, ...] = ()
     # The text is the user's own words (`stated`), which no text can claim for itself.
     stated: bool = False
+    # What a test the user pinned reported: shown under its own header and without an id, as a fact and not a note.
+    pinned: bool = False
 
     def render(self) -> str:
+        if self.pinned:
+            return f"- {self.text}"
         on = f"(on {', '.join(flatten(t) for t in self.targets)}) " if self.targets else ""
         return f"- [{flatten(self.record_id)}] {on}{self.text}"
 
@@ -306,7 +325,7 @@ class View:
     def _text(self) -> str:
         if self.notes:
             return self.notes
-        return "\n\n".join(block for block in (self._status, self._records, self._changes) if block)
+        return "\n\n".join(block for block in (self._status, self._pinned, self._records, self._changes) if block)
 
     @property
     def _status(self) -> str:
@@ -317,6 +336,11 @@ class View:
         return "\n".join([STATUS_HEADER, *(f"- {said}" for said in shown), *more])
 
     @property
+    def _pinned(self) -> str:
+        reported = [line.render() for line in self.lines if line.pinned]
+        return "\n".join([PINNED_HEADER, *reported]) if reported else ""
+
+    @property
     def _changes(self) -> str:
         order = [SAID_IN_ORDER.format(", ".join(map(flatten, self.in_order)))] if self.in_order else []
         gone = [NO_LONGER.format(", ".join(map(flatten, self.fallen)), "it" if len(self.fallen) == 1 else "them")] if self.fallen else []
@@ -324,11 +348,11 @@ class View:
 
     @property
     def _records(self) -> str:
-        if not self.lines:
+        if not self.lines or (all(line.pinned for line in self.lines) and not self.omitted):
             return ""
         if self.sourced:
-            parts = [SOURCED_HEADER, *(line.render() for line in self.core)]
-            rest = [line.render() for line in self.lines[len(self.core) :]]
+            parts = [SOURCED_HEADER, *(line.render() for line in self.core if not line.pinned)]
+            rest = [line.render() for line in self.lines[len(self.core) :] if not line.pinned]
             # Only validated rules are ranked: what is on trial is listed below, whenever the user said it.
             if sum(line.stated for line in self.core) > 1 and not self.in_order:
                 parts += ["", NEWER_RULE, *([""] if rest else [])]
@@ -537,7 +561,7 @@ def packet(
         if with_sources:
             tested = labels.by_id[r.id].trial == "positive" if r.id in labels.by_id else False
             text = " ".join(part for part in (text, source_clause(r, world, cfg, tested)) if part)
-        return Line(r.id, text, amendments.get(r.id, ()), stated(r, world, cfg))
+        return Line(r.id, text, amendments.get(r.id, ()), stated(r, world, cfg), with_sources and pinned_test(r, world, cfg))
 
     def since(r: RecordState) -> tuple[int, int, int]:
         lab, proposed = labels.by_id[r.id], world.position[r.proposed.id]
@@ -557,6 +581,8 @@ def packet(
     kept: set[str] = set()
     omitted: list[str] = []
     used = estimate_tokens(SOURCED_HEADER if with_sources else HEADER) + estimate_tokens(replace(empty, status=report).render())
+    if with_sources and any(pinned_test(r, world, cfg) for r in selected):
+        used += estimate_tokens(PINNED_HEADER)
     for group in groups:
         cost = sum(estimate_tokens(line(r).render()) for r in group)
         if used + cost > budget:

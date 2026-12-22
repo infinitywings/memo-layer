@@ -85,7 +85,22 @@ def test_a_failing_pinned_test_becomes_a_record_in_its_own_words_on_the_second_f
     world = mem.world()
     state = world.sessions["s2"].state
     text = views.packet(world, mem.labels(world), mem.cfg, state, arm="gated", channel="preview").render()
-    assert f"{SAID}. It is one of the tests the user pinned as their own" in text
+    assert text == f'{views.PINNED_HEADER}\n- test_add_rejects_bool (tests/test_calc.py): "{MESSAGE}"'
+
+
+def test_what_a_pinned_test_reported_stands_apart_from_the_notes(pinned, capsys, tmp_path):
+    """Called a note, and advice, it was set aside in 34 sessions of 34 (docs/E14.md)."""
+    for sid in ("s1", "s2"):
+        mem, _, _ = session(capsys, pinned, tmp_path, sid)
+    rule = "every function has a docstring"
+    world = mem.world()
+    said = next(r.id for r in world.records.values() if r.spec.content == SAID)
+    line = views.Line(said, views.text_of(world.records[said], world, mem.cfg, True), pinned=True)
+    note = views.Line("r_1", f'The user said: "{rule}"', stated=True)
+    text = views.View("gated", "session_start", sourced=True, core=(note, line)).render()
+    tests, notes = text.split("\n\n")
+    assert tests.startswith(views.PINNED_HEADER) and said not in text
+    assert notes.startswith(views.SOURCED_HEADER) and rule in notes and "test_add_rejects_bool" not in notes
 
 
 def test_a_passing_pinned_suite_proposes_nothing(pinned, capsys, tmp_path):

@@ -44,6 +44,7 @@ Follow "Upgrade" in [INSTALL.md](INSTALL.md), start new sessions, and run `rka-m
 ### Your tests as the check
 
 - New: `rka-memory tests pin` marks tests you wrote as your check. When a session ends, your version of them runs on the work the agent left. A failure that comes back in a second session becomes a validated record. Nothing runs until `checks.isolation.python` and `checks.isolation.confine` are set.
+- A failure that became a record is shown to the agent as your test, which its change has to meet, and no longer as a note to treat as advice. On one project where agents used to leave such a line alone, three models followed it every time.
 - New: after such a failure the next session starts with a report of which tests failed. It is the state of your check and not a rule. `packet.status`, on by default.
 - New: `checks.isolation.confine: auto`, a sandbox for your check that comes with the package: bubblewrap on Linux and sandbox-exec on macOS. It is off until you set it. The macOS version has not been run on a Mac yet.
 - The check runs in the background, so Claude Code's limit of 1.5 seconds on session-end hooks no longer cuts it off, and `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` is no longer needed. A new session in the same project waits up to 10 seconds for the result.
