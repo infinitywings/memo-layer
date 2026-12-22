@@ -347,7 +347,7 @@ def export_skills(memory: Memory) -> ExportResult:
     cfg = memory.cfg
     result = ExportResult()
     with memory.ledger.exclusive("export"):
-        world = memory.world()
+        world = memory.current()
         labels = memory.labels(world)
         signed = _sign(cfg)
         wanted = _wanted(world, labels, cfg, result)
@@ -367,7 +367,7 @@ def remove_withdrawn(memory: Memory, record_ids: Collection[str]) -> list[str]:
     be loaded."""
     result = ExportResult()
     with memory.ledger.exclusive("export"):
-        world = memory.world()
+        world = memory.current()
         wanted = _wanted(world, memory.labels(world), memory.cfg, ExportResult())
         _remove_stale(world, memory.cfg, wanted, _sign(memory.cfg)[0], result)
     return [s["reason"] for s in result.skipped if s["record_id"] in record_ids]

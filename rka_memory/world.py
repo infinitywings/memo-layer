@@ -10,8 +10,10 @@ still fold into the record's scope as an applicability condition.
 
 from __future__ import annotations
 
+from contextlib import suppress
 from dataclasses import dataclass, field
-from typing import Iterable
+from itertools import islice
+from typing import Any, Iterable
 
 from rka_memory import anchors
 from rka_memory.domain import (
@@ -96,6 +98,8 @@ class Session:
     events: list[Event] = field(default_factory=list)
     started: Event | None = None
     ended: Event | None = None
+    # The runner's checks in it, in order.
+    checks: list[Event] = field(default_factory=list)
     # Ledger position of the last event a miner prompt covered; None until one did.
     mined_through: int | None = None
     # Last event of a miner prompt whose reply no run could read yet -> the
@@ -103,8 +107,15 @@ class Session:
     unread: dict[str, tuple[int, tuple[str, ...]]] = field(default_factory=dict)
     # Last events of the prompts the miner gave up on.
     given_up: set[str] = field(default_factory=set)
-    # Anchors this session's events touched or its user messages named.
-    anchors: set[str] = field(default_factory=set)
+    world: World | None = field(default=None, repr=False, compare=False)
+    _anchors: set[str] = field(default_factory=set, repr=False, compare=False)
+
+    @property
+    def anchors(self) -> set[str]:
+        """Anchors this session's events touched or its user messages named."""
+        if self.world is not None:
+            self.world.find_anchors()
+        return self._anchors
 
     @property
     def mined(self) -> bool:
@@ -142,12 +153,11 @@ class World:
     deliveries: list[Delivery] = field(default_factory=list)
     judgments: dict[tuple[str, str, str], bool] = field(default_factory=dict)
     anomalies: list[tuple[str, str]] = field(default_factory=list)
-    # Events that parse but lack what their kind needs; they change nothing.
-    malformed: int = 0
-    # Event id -> the anchors it touched (or, for a user message, named).
-    touches: dict[str, frozenset[str]] = field(default_factory=dict)
-    # Project -> every anchor its events have touched so far.
-    known: dict[str, set[str]] = field(default_factory=dict)
+    # What `malformed`, `touches` and `known` give, for the first `_anchored` events.
+    _malformed: int = field(default=0, repr=False, compare=False)
+    _touches: dict[str, frozenset[str]] = field(default_factory=dict, repr=False, compare=False)
+    _known: dict[str, anchors.Known] = field(default_factory=dict, repr=False, compare=False)
+    _anchored: int = field(default=0, repr=False, compare=False)
     # The user's typed amendments, in log order.
     amendments: list[Amendment] = field(default_factory=list)
     # Evidence links (their linking event ids) the user withdrew.
@@ -159,6 +169,17 @@ class World:
     pins: dict[str, Event] = field(default_factory=dict)
     # Project -> every pin, in log order: which one a past check ran.
     pin_history: dict[str, list[Event]] = field(default_factory=dict)
+    # Name -> (revision, config, what was worked out from both): `memo`.
+    _memo: dict[str, tuple[int, object, dict[Any, Any]]] = field(default_factory=dict, repr=False, compare=False)
+
+    def memo(self, name: str, cfg: object = None) -> dict[Any, Any]:
+        """A place to keep what follows from the projection as it stands,
+        under one config: what many records ask would otherwise be read off
+        the whole log for each. The next event empties it."""
+        held = self._memo.get(name)
+        if held is None or held[0] != self.revision or held[1] is not cfg:
+            held = self._memo[name] = (self.revision, cfg, {})
+        return held[2]
 
     def replaced_by(self, record_id: str) -> list[Amendment]:
         """The user's revision-mode replacements of a record, oldest first."""
@@ -182,7 +203,7 @@ class World:
 
     def session(self, session_id: str) -> Session:
         if session_id not in self.sessions:
-            self.sessions[session_id] = Session(session_id)
+            self.sessions[session_id] = Session(session_id, world=self)
         return self.sessions[session_id]
 
     def state_of(self, event: Event) -> State:
@@ -192,20 +213,33 @@ class World:
         return self.position[a] < self.position[b]
 
     def delivered_in(self, session_id: str) -> set[str]:
-        return {rid for d in self.deliveries if d.event.session_id == session_id for rid in d.record_ids}
+        by_session = self.memo("delivered_in")
+        if not by_session:
+            for d in self.deliveries:
+                by_session.setdefault(d.event.session_id, set()).update(d.record_ids)
+        return set(by_session.get(session_id, ()))
 
     def related_sessions(self, session_id: str) -> list[str]:
         """The session plus the sessions whose files the user edited or undid in it."""
         out = [session_id]
         for ev in self.session(session_id).events:
             write_session = ev.payload.get("write_session_id") if ev.kind in (Kind.USER_EDIT, Kind.USER_UNDO) else None
-            if write_session and write_session not in out:
+            if isinstance(write_session, str) and write_session and write_session not in out:
                 out.append(write_session)
         return out
 
     def trial_sessions(self, record_id: str) -> set[str]:
         """Sessions with a trial coin logged for the record, in either arm."""
-        return {e.session_id for e in self.trials if e.payload.get("record_id") == record_id}
+        return {e.session_id for e in self.coins(record_id)}
+
+    def coins(self, record_id: str) -> list[Event]:
+        """The record's trial coins, in log order."""
+        by_record = self.memo("coins")
+        if not by_record:
+            for e in self.trials:
+                if isinstance(rid := e.payload.get("record_id"), str):
+                    by_record.setdefault(rid, []).append(e)
+        return by_record.get(record_id, [])
 
     def received_in(self, session_id: str) -> set[str]:
         """Records delivered in the session or in the sessions whose files the user edited or undid in it."""
@@ -243,23 +277,105 @@ class World:
         sess.events.append(ev)
         try:
             _FOLD.get(ev.kind, _ignore)(self, ev)
-            self._anchor(ev, sess)
         except (KeyError, TypeError, ValueError, AttributeError):
             # A hand edit, another version's event, or a move of a record
             # whose own line was torn: one event must not stop the replay.
-            self.malformed += 1
+            self._malformed += 1
 
-    def _anchor(self, ev: Event, sess: Session) -> None:
-        project = sess.state.project
+    @property
+    def malformed(self) -> int:
+        """Events that parse but lack what their kind needs; they change nothing."""
+        self.find_anchors()
+        return self._malformed
+
+    @property
+    def touches(self) -> dict[str, frozenset[str]]:
+        """Event id -> the anchors it touched (or, for a user message, named)."""
+        self.find_anchors()
+        return self._touches
+
+    @property
+    def known(self) -> dict[str, anchors.Known]:
+        """Project -> every anchor its events have touched."""
+        self.find_anchors()
+        return self._known
+
+    def find_anchors(self) -> None:
+        """The anchors of the events added since they were last asked for.
+        Taking the commands of a log apart costs more than all the rest of its
+        projection, and only a few of those who read one ask what they ran."""
+        if self._anchored < len(self.events):
+            new = list(islice(self.events.values(), self._anchored, None))
+            self._anchored = len(self.events)
+            for ev in new:
+                if ev.kind is Kind.USER_MSG or ev.kind in anchors.TOUCHING:
+                    try:
+                        self._anchor(ev)
+                    except (KeyError, TypeError, ValueError, AttributeError):
+                        self._malformed += 1
+
+    def reached(self, sessions: Iterable[Session], about: Iterable[str]) -> frozenset[str]:
+        """Those of `about` that are among the anchors of `sessions`, for who
+        asks about a few and need not have `find_anchors` go through the log.
+        A word such as `pytest` in a message names one only if the project had
+        touched it before, so for that the log is read until it did."""
+        wanted, log = anchors.Known(about), list(self.events.values())
+        first: dict[tuple[str, str], int] = {}  # (project, anchor) -> when it was first touched
+        read = 0
+
+        def touched(ev: Event) -> tuple[str | None, set[str]]:
+            project = self._project_at(ev)
+            return project, wanted & anchors.touched(ev, project) if ev.kind in anchors.TOUCHING and {project} else set()
+
+        def known(anchor: str, project: str, at: int) -> bool:
+            nonlocal read
+            while (project, anchor) not in first and read < at:
+                with suppress(TypeError, ValueError):
+                    where, found = touched(log[read])
+                    for a in found if where else ():
+                        first.setdefault((where, a), read)
+                read += 1
+            return first.get((project, anchor), at) < at
+
+        out: set[str] = set()
+        for ev in (e for s in sessions for e in s.events):
+            with suppress(TypeError, ValueError):  # as `find_anchors` does, which counts it
+                project, found = touched(ev)
+                if ev.kind is Kind.USER_MSG:
+                    text = str(ev.payload.get("text") or "")
+                    found = wanted & anchors.named(text, project, ())
+                    found |= {a for a in wanted.named(text) - found - out if project and known(a, project, self.position[ev.id])}
+                out |= found
+        return frozenset(out)
+
+    def _project_at(self, ev: Event) -> str | None:
+        """The project of the event's session when the event was added: none before its start."""
+        sess = self.sessions[ev.session_id]
+        # `or None`: a log edited by hand can hold an empty list there, which no table takes.
+        return (sess.state.project or None) if sess.started is not None and not self.before(ev.id, sess.started.id) else None
+
+    def file_of(self, ev: Event) -> str | None:
+        """The one anchor in `touches` that a file tool or a write has, read from the event alone."""
+        try:
+            project = self._project_at(ev)
+            found = anchors.file_touched(ev, project)
+            return found if found and {project} else None
+        except (TypeError, ValueError):
+            return None
+
+    def _anchor(self, ev: Event) -> None:
+        project = self._project_at(ev)
         if ev.kind is Kind.USER_MSG:
-            found = anchors.named(str(ev.payload.get("text") or ""), project, self.known.get(project or "", ()))
+            found = anchors.named(str(ev.payload.get("text") or ""), project, self._known.get(project or "", ()))
         else:
             found = anchors.touched(ev, project)
             if found and project:
-                self.known.setdefault(project, set()).update(found)
+                if project not in self._known:
+                    self._known[project] = anchors.Known()
+                self._known[project].touch(found)
         if found:
-            self.touches[ev.id] = frozenset(found)
-            sess.anchors.update(found)
+            self._touches[ev.id] = frozenset(found)
+            self.sessions[ev.session_id]._anchors.update(found)
 
 
 def _ignore(world: World, ev: Event) -> None:
@@ -374,6 +490,7 @@ def _check(world: World, ev: Event) -> None:
     is no evidence that the record holds. A modification check names a
     session, not a record."""
     world.checks.append(ev)
+    world.session(ev.session_id).checks.append(ev)
     rec = world.records.get(str(ev.payload.get("record_id") or ""))
     if rec is not None and not ev.payload.get("passed"):
         rec.links.append(Link(event_id=ev.id, record_id=rec.id, polarity=Polarity.COUNTER, via=ev.id))

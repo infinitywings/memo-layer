@@ -8,6 +8,7 @@ import json
 import os
 import stat
 from contextlib import contextmanager, suppress
+from itertools import islice
 from pathlib import Path
 from typing import IO, Any, Iterable, Iterator
 
@@ -34,7 +35,7 @@ def private_dir(path: Path) -> None:
 def _event(line: bytes) -> Event:
     """The event of one line; raises one of UNREADABLE when it holds none."""
     ev = Event.from_json(json.loads(line.decode("utf-8")))
-    if not all(isinstance(v, str) for v in (ev.id, ev.session_id, ev.ts)) or not isinstance(ev.payload, dict):
+    if not (isinstance(ev.id, str) and isinstance(ev.session_id, str) and isinstance(ev.ts, str) and isinstance(ev.payload, dict)):
         raise ValueError("an event field has the wrong type")
     if parse_ts(ev.ts).tzinfo is None:
         raise ValueError("the event's time has no zone")
@@ -43,6 +44,28 @@ def _event(line: bytes) -> Event:
 
 # Not UTF-8, not JSON, not an object, or an object without an event's fields.
 UNREADABLE = (ValueError, KeyError, TypeError, AttributeError, RecursionError)
+
+
+class Follower:
+    """The log as one process reads it more than once: `more` gives the events
+    that were not there the last time, so that nothing is parsed twice."""
+
+    def __init__(self, ledger: JsonlLedger) -> None:
+        self.ledger = ledger
+        # The log as it was last read.
+        self.data = b""
+
+    def more(self) -> tuple[bool, list[Event]]:
+        """(whether these are all the events of the log, those to add if not).
+        They are all when it no longer begins with the bytes already read, or
+        when those ended inside a line that may since have been finished."""
+        before, self.data = self.data, b""
+        with suppress(FileNotFoundError):
+            self.data = self.ledger.path.read_bytes()
+        grown = before.endswith(b"\n") and self.data.startswith(before)
+        if not grown:
+            self.ledger.skipped = 0
+        return not grown, list(self.ledger.events_in(self.data[len(before) if grown else 0 :].split(b"\n")))
 
 
 class JsonlLedger:
@@ -85,15 +108,32 @@ class JsonlLedger:
         if not self.path.exists():
             return
         with open(self.path, "rb") as fh:
-            for i, line in enumerate(fh):
-                if i < line_no or not line.strip():
-                    continue
-                try:
-                    ev = _event(line)
-                except UNREADABLE:
-                    self.skipped += 1
-                    continue
-                yield ev
+            yield from self.events_in(islice(fh, line_no, None))
+
+    def events_in(self, lines: Iterable[bytes]) -> Iterator[Event]:
+        for line in lines:
+            if not line.strip():
+                continue
+            try:
+                ev = _event(line)
+            except UNREADABLE:
+                self.skipped += 1
+                continue
+            yield ev
+
+    def events_with(self, *texts: str) -> list[Event]:
+        """The events whose line holds one of `texts`, found without parsing
+        another: a long log takes longer to parse than some hooks may."""
+        wanted = [text.encode() for text in texts]
+        try:
+            data = self.path.read_bytes()
+        except FileNotFoundError:
+            return []
+        wanted = [text for text in wanted if text in data]
+        return list(self.events_in(line for line in data.split(b"\n") if any(text in line for text in wanted))) if wanted else []
+
+    def follow(self) -> Follower:
+        return Follower(self)
 
     def line_count(self) -> int:
         if not self.path.exists():

@@ -12,8 +12,8 @@ token, or a file or command the project has already touched.
 from __future__ import annotations
 
 import re
-import shlex
 from collections.abc import Iterable, Mapping
+from functools import lru_cache
 from pathlib import PurePosixPath
 from typing import Any
 
@@ -39,6 +39,12 @@ PATH_TOKEN = re.compile(
 )
 
 
+# One log names the same few files and programs thousands of times, and
+# pathlib takes them apart in Python.
+_name = lru_cache(maxsize=4096)(lambda path: PurePosixPath(path).name)
+
+
+@lru_cache(maxsize=4096)
 def file_anchor(path: str, project: str | None) -> str | None:
     """`file:<path relative to the project>`, or None for a path outside it."""
     if not path:
@@ -57,11 +63,27 @@ def file_anchor(path: str, project: str | None) -> str | None:
     return "file:" + "/".join(parts)
 
 
+# A word of a shell line: plain characters, an escaped one, and quotations, in a run.
+_SHELL_WORD = re.compile(r"""(?:[^ \t\r\n'"\\]++|\\.|'[^']*+'|"[^"\\]*+(?:\\.[^"\\]*+)*+")++""", re.DOTALL)
+_QUOTING = re.compile(r"""\\(.)|'([^']*)'|"([^"\\]*(?:\\.[^"\\]*)*)\"""", re.DOTALL)
+
+
+def _unquoted(m: re.Match[str]) -> str:
+    if m[3] is not None:
+        return re.sub(r'\\(["\\])', r"\1", m[3])
+    return m[1] if m[1] is not None else m[2]
+
+
 def _words(segment: str) -> list[str]:
-    try:
-        return shlex.split(segment)
-    except ValueError:
+    """What `shlex.split` makes of `segment`, or its words when a quotation in
+    it does not end. shlex reads one character at a time in Python, and the
+    log is read again by every hook that needs it."""
+    words = _SHELL_WORD.findall(segment)
+    if "'" not in segment and '"' not in segment and "\\" not in segment:
+        return words
+    if _SHELL_WORD.sub("", segment).strip(" \t\r\n"):
         return segment.split()
+    return [_QUOTING.sub(_unquoted, w) for w in words]
 
 
 def _program(words: list[str]) -> str | None:
@@ -69,59 +91,81 @@ def _program(words: list[str]) -> str | None:
         words = words[1:]
     if not words:
         return None
-    program = PurePosixPath(words[0]).name
-    rest = [w for w in words[1:] if not w.startswith("-")]
+    program = _name(words[0])
+    first = next((w for w in words[1:] if not w.startswith("-")), None)
     if program in ("python", "python3") and words[1:3] and words[1] == "-m" and len(words) > 2:
         return _program(words[2:])
-    if program == "uv" and rest[:1] == ["run"]:
+    if program == "uv" and first == "run":
         return _program(words[words.index("run") + 1 :])
     if program in SHELL_BUILTINS:
         return None
-    if program in SUBCOMMANDED and rest:
-        return f"{program} {rest[0]}"
+    if program in SUBCOMMANDED and first is not None:
+        return f"{program} {first}"
     return program
 
 
-def command_anchors(command: str) -> set[str]:
+@lru_cache(maxsize=1024)  # one command is in the log as a call, an exit code and a test result
+def command_anchors(command: str) -> frozenset[str]:
     """One `command:` anchor per program a shell command line runs."""
-    out = set()
-    for segment in SEPARATORS.split(command or ""):
-        program = _program(_words(segment.strip()))
-        if program:
-            out.add(f"command:{program}")
-    return out
+    programs = (_program(_words(segment.strip())) for segment in SEPARATORS.split(command or ""))
+    return frozenset(f"command:{program}" for program in programs if program)
+
+
+# The kinds of event that touch something.
+TOUCHING = frozenset({Kind.FILE_WRITE, Kind.USER_EDIT, Kind.USER_UNDO, Kind.EXIT_CODE, Kind.TEST_RESULT, Kind.TOOL_CALL})
+
+
+def file_touched(ev: Event, project: str | None) -> str | None:
+    """The file an event wrote, or a file tool was given."""
+    p: Mapping[str, Any] = ev.payload
+    if ev.kind in (Kind.FILE_WRITE, Kind.USER_EDIT, Kind.USER_UNDO):
+        return file_anchor(str(p.get("path") or ""), project)
+    if ev.kind is Kind.TOOL_CALL and str(p.get("tool") or "") in FILE_TOOLS and isinstance(p.get("input"), str):
+        return file_anchor(p["input"], project)
+    return None
 
 
 def touched(ev: Event, project: str | None) -> set[str]:
     """The anchors an event touches."""
     p: Mapping[str, Any] = ev.payload
-    if ev.kind in (Kind.FILE_WRITE, Kind.USER_EDIT, Kind.USER_UNDO):
-        anchor = file_anchor(str(p.get("path") or ""), project)
-        return {anchor} if anchor else set()
+    out: set[str] = set()
     if ev.kind in (Kind.EXIT_CODE, Kind.TEST_RESULT):
-        return command_anchors(str(p.get("command") or ""))
-    if ev.kind is Kind.TOOL_CALL:
-        tool, given = str(p.get("tool") or ""), p.get("input")
-        out = {f"tool:{tool}"} if tool else set()
-        if tool in SHELL_TOOLS and isinstance(given, str):
-            out |= command_anchors(given)
-        if tool in FILE_TOOLS and isinstance(given, str):
-            anchor = file_anchor(given, project)
-            out |= {anchor} if anchor else set()
-        return out
-    return set()
+        out |= command_anchors(str(p.get("command") or ""))
+    elif ev.kind is Kind.TOOL_CALL and (tool := str(p.get("tool") or "")):
+        out.add(f"tool:{tool}")
+        if tool in SHELL_TOOLS and isinstance(p.get("input"), str):
+            out |= command_anchors(p["input"])
+    file = file_touched(ev, project)
+    return out | {file} if file else out
 
 
-def named(text: str, project: str | None, known: Iterable[str]) -> set[str]:
+class Known(set[str]):
+    """The anchors a project's events have touched. They are also kept by the
+    words of a message that name each, a file's path or name and a command's
+    program, so that a message is not held against every file of the project."""
+
+    def __init__(self, found: Iterable[str] = ()) -> None:
+        super().__init__()
+        self._by_word: dict[str, list[str]] = {}
+        self.touch(found)
+
+    def touch(self, found: Iterable[str]) -> None:
+        for anchor in found:
+            if anchor in self:
+                continue
+            self.add(anchor)
+            kind, _, value = anchor.partition(":")
+            words = {value, _name(value)} if kind == "file" else {value.split(" ")[0]} if kind == "command" else ()
+            for word in words:
+                self._by_word.setdefault(word, []).append(anchor)
+
+    def named(self, text: str) -> set[str]:
+        return {a for word in set(re.findall(r"[\w./-]+", text)) for a in self._by_word.get(word, ())}
+
+
+def named(text: str, project: str | None, known: Known | Iterable[str]) -> set[str]:
     """The anchors a user's text names: path-like tokens inside the project,
     and already-touched files or commands mentioned by path, file name or
     program name."""
-    out = {a for a in (file_anchor(m, project) for m in PATH_TOKEN.findall(text or "")) if a}
-    words = set(re.findall(r"[\w./-]+", text or ""))
-    for anchor in known:
-        kind, _, value = anchor.partition(":")
-        if kind == "file" and (value in words or PurePosixPath(value).name in words):
-            out.add(anchor)
-        elif kind == "command" and value.split(" ")[0] in words:
-            out.add(anchor)
-    return out
+    known = known if isinstance(known, Known) else Known(known)
+    return {a for a in (file_anchor(m, project) for m in PATH_TOKEN.findall(text or "")) if a} | known.named(text or "")

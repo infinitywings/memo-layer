@@ -31,7 +31,7 @@ def bound_session(memory: Memory, session_id: str | None) -> str:
     """The model names the session, so accept only one that is running now;
     anything else is logged under the shared MCP session."""
     if session_id:
-        sess = memory.world().sessions.get(session_id)
+        sess = memory.current().sessions.get(session_id)
         if sess is not None and sess.started is not None and sess.ended is None:
             return session_id
     return MCP_SESSION
@@ -57,7 +57,7 @@ def packet(
     here = detect(memory)
     served = here if state is None else State.from_json(state)
     named = str(Path(served.project)) if served.project else None
-    project = memory.world().sessions[bound].state.project if bound != MCP_SESSION else None
+    project = memory.current().sessions[bound].state.project if bound != MCP_SESSION else None
     if project is None and project_from_agent:
         project = named
     if project is None and named not in (None, here.project):
@@ -76,7 +76,7 @@ def packet(
 
 def request_verdict(memory: Memory, record_id: str, verdict: str, reason: str = "") -> dict[str, Any]:
     """Log the agent's request as a model JUDGMENT and hand the verdict to the user."""
-    if record_id not in memory.world().records:
+    if record_id not in memory.current().records:
         return {"error": f"unknown record {record_id}"}
     ev = Event.new(
         Kind.JUDGMENT,
@@ -101,7 +101,7 @@ def explain(memory: Memory, record_id: str) -> dict[str, Any]:
     """One record's label and evidence. Other records appear by id and rung
     only. The agent reads this, so a record no packet would deliver as
     validated opens with a notice that it is not."""
-    if record_id not in memory.world().records:
+    if record_id not in memory.current().records:
         return {"error": f"unknown record {record_id}"}
     found = memory.explain(record_id)
     if Rung(found["rung"]) in DELIVERABLE:
@@ -116,7 +116,7 @@ def explain(memory: Memory, record_id: str) -> dict[str, Any]:
 def state_report(memory: Memory, session_id: str | None = None, *, detect: Detector = detect_cwd) -> dict[str, Any]:
     out: dict[str, Any] = {"detected": detect(memory).to_json()}
     if session_id is not None:
-        sess = memory.world().sessions.get(session_id)
+        sess = memory.current().sessions.get(session_id)
         out["session"] = sess.state.to_json() if sess else None
     return out
 

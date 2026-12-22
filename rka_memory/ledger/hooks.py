@@ -52,7 +52,6 @@ from rka_memory.ledger import guard, health, signals
 from rka_memory.ledger import state as state_mod
 from rka_memory.ledger.adapters import claude_code as adapter
 from rka_memory.ledger.jsonl import open_private
-from rka_memory.miner.miner import could_apply
 from rka_memory.service import Memory
 from rka_memory.world import World
 
@@ -109,14 +108,39 @@ def _read_json(path: Path) -> Any:
         return None
 
 
-def _remember_state(memory: Memory, session_id: str, state: State) -> None:
-    """Cache the session state so tool hooks can stamp state_hash without replaying the ledger."""
-    _write_json(_state_file(memory, session_id), state.to_json())
+def _log_state(memory: Memory, session_id: str, *events: Event) -> State:
+    """Log events that give the session its state, and keep that state where
+    the tool hooks find it: one runs before and after every tool call, and may
+    not read the log for it. All under one lock, with the old state gone
+    first. So a hook killed on the way leaves none, and the next tool call
+    reads the log; and of a start and a prompt at the same moment, the later
+    to come keeps what both have logged."""
+    path = _state_file(memory, session_id)
+    with memory.ledger.exclusive("state", needed=False):
+        path.unlink(missing_ok=True)
+        memory.append(*events)
+        state = memory.session_state(session_id)
+        _write_json(path, state.to_json())
+    return state
 
 
-def _state_hash(memory: Memory, session_id: str) -> str:
-    cached = _read_json(_state_file(memory, session_id))
-    return State.from_json(cached).hash() if isinstance(cached, dict) else ""
+def _session_state(memory: Memory, session_id: str) -> tuple[State, str]:
+    """The state a session runs in, as last kept, and its hash. Without it,
+    as in a session the hooks were installed in the middle of, the log is read
+    once, and what it says is kept: `{}`, with no hash, when it knows no start,
+    whatever else it knows, so that the start is still logged (`_late_start`)."""
+    path = _state_file(memory, session_id)
+    kept = _read_json(path)
+    if not isinstance(kept, dict):
+        memory.current()  # the long read, before any other hook has to wait for the lock
+        with memory.ledger.exclusive("state", needed=False):
+            kept = _read_json(path)
+            if not isinstance(kept, dict):
+                session = memory.current().sessions.get(session_id)
+                kept = session.state.to_json() if session is not None and session.started is not None else {}
+                _write_json(path, kept)
+    state = State.from_json(kept)
+    return state, state.hash() if kept else ""
 
 
 def _context(event: str, text: str) -> Output:
@@ -162,46 +186,48 @@ def _detected(memory: Memory, payload: Mapping[str, Any]) -> State:
     return state_mod.detect(Path(payload.get("cwd") or os.getcwd()), memory.cfg, model)
 
 
-def _late_start(memory: Memory, payload: Mapping[str, Any], world: World | None = None) -> None:
-    """Log the start of a session that no hook saw begin: the plugin came
-    while it ran, or its first hook was stopped. Without one its project is
-    unknown, so its rules would hold in every project and its work would get
-    no check. What the agent did before is unknown too, so nothing is taken
-    as the session's beginning: the tests are not hashed, and their results
-    in it are weak (`evidence.modified_sessions`), and no file that changed
-    is credited to the user. Without `world` the state kept at the start
-    answers for it, so that a tool call need not read the log."""
+def _late_start(memory: Memory, payload: Mapping[str, Any], world: World | None = None) -> bool:
+    """Log the start of a session that no hook saw begin, and say whether it
+    did: the plugin came while it ran, or its first hook was stopped. Without
+    one its project is unknown, so its rules would hold in every project and
+    its work would get no check. What the agent did before is unknown too, so
+    nothing is taken as the session's beginning: the tests are not hashed, and
+    their results in it are weak (`evidence.modified_sessions`), and no file
+    that changed is credited to the user. Without `world` the state kept at
+    the start answers for it, so that a tool call need not read the log; one
+    kept as `{}` knows of no start (`_session_state`), and answers nothing."""
     sid = adapter.session_id(payload)
-    if world is None and _state_file(memory, sid).is_file():
-        return
-    if (world or memory.world()).session(sid).started is not None:
-        return
+    if world is None:
+        kept = _read_json(_state_file(memory, sid))
+        if isinstance(kept, dict) and kept:
+            return False
+        world = memory.current()
+    if sid in world.sessions and world.sessions[sid].started is not None:
+        return False
     state = _detected(memory, payload)
-    start = adapter.session_start_event({**payload, "source": "late"}, state, state.model_id)
-    memory.append(start)
-    _remember_state(memory, sid, state)
-    if world is not None:
-        world.apply(start)
+    _log_state(memory, sid, adapter.session_start_event({**payload, "source": "late"}, state, state.model_id))
+    return True
 
 
 def on_session_start(memory: Memory, payload: Mapping[str, Any]) -> Output:
     sid = adapter.session_id(payload)
     _await_checks(memory, payload)
-    world = memory.world()
+    world = memory.current()
     known = world.sessions.get(sid)
     if known is not None and known.started is not None:
         state, changes = known.state, []
     else:
         state = _detected(memory, payload)
         changes = signals.detect_file_changes(world, sid, state, memory.cfg)
-    memory.append(adapter.session_start_event(payload, state, state.model_id), *changes)
-    _remember_state(memory, sid, state)
-    _start_checks(memory, sid, state)
-    moves = [] if memory.cfg.mistakes else memory.gate(session_id=sid)
-    packet = memory.deliver(sid, state, channel="session_start")
-    for move in moves:
-        world.apply(move)
-    memory.troubles = health.in_log(memory, world, state.project)
+    state = _log_state(memory, sid, adapter.session_start_event(payload, state, state.model_id), *changes)
+    # One moment for the whole hook, so that the log is labelled once for it.
+    now = clock_now()
+    _start_checks(memory, sid, state, now)
+    if not memory.cfg.mistakes:
+        memory.gate(session_id=sid, now=now)
+    # Before the packet, whose coins and delivery would have the log labelled anew.
+    memory.troubles = health.in_log(memory, memory.current(), state.project, now)
+    packet = memory.deliver(sid, state, channel="session_start", now=now)
     if memory.cfg.hooks_background == "spawn" and not memory.cfg.mistakes:
         _spawn_catchup(memory, world, sid)
     text = packet.render()
@@ -218,18 +244,21 @@ def _seen_file(memory: Memory, session_id: str) -> Path:
     return _pending(memory, session_id) / "_seen.json"
 
 
-def _start_checks(memory: Memory, session_id: str, state: State) -> None:
+def _start_checks(memory: Memory, session_id: str, state: State, now: datetime) -> None:
     """Before the session's packet is built: hash the files whose change makes
     its test results weak, and check the citations of every record that could
     apply here, so the packet reads only logged checks (DESIGN_V2 8)."""
     if not state.project:
         return
+    from rka_memory.miner.miner import could_apply  # the miner is not loaded for a tool call
+
     snap = runner_checks.snapshot(Path(state.project), memory.cfg)
     _write_json(_snapshot_file(memory, session_id), snap)
     _write_json(_seen_file(memory, session_id), snap)
-    labels = memory.labels()
+    world = memory.current()
+    labels = memory.labels(world, now)
     cited = [
-        r for r in memory.world().records.values()
+        r for r in world.records.values()
         if r.spec.cites and not labels.by_id[r.id].withdrawn and could_apply(r.scope, state)
     ]
     memory.append(*runner_checks.citation_events(cited, state, session_id))
@@ -245,7 +274,7 @@ def _end_check(memory: Memory, session_id: str, before: Any) -> Event | None:
     owing an isolation re-run if it only added tests and its last test run
     passed (rule 2): a new test can make another pass by changing shared
     state. `before` is the start's snapshot."""
-    world = memory.world()
+    world = memory.current()
     state = memory.session_state(session_id, world)
     if not isinstance(before, dict) or not state.project:
         return None
@@ -276,7 +305,7 @@ def _outcome_check(
     printed. Its due mark goes into the log first, unless it is there
     already (`marked`): a process killed during the check leaves the session
     owing a result, which counts against promotion."""
-    world = memory.world()
+    world = memory.current()
     state = memory.session_state(session_id, world)
     pinned = world.pins.get(state.project or "")
     if not state.project or not (memory.cfg.outcome.command or pinned):
@@ -310,7 +339,7 @@ def _check_record(memory: Memory, session_id: str, outcome: list[Event]) -> list
     project = memory.session_state(session_id).project
     if not project:
         return []
-    known = memory.world().records
+    known = memory.current().records
     new = []
     for words in _check_words(printed, cfg):
         rid = derived_id("r", "check", project, words)
@@ -444,8 +473,9 @@ def _setup_record(memory: Memory, session_id: str) -> list[Event]:
     command. The agent chose both commands, so the record waits for the
     user's typed confirm and reaches no agent before. One waits at a time in
     a project."""
-    world = memory.world()
-    project = memory.session_state(session_id).project
+    world = memory.current()
+    state = memory.session_state(session_id, world)
+    project = state.project
     if not memory.cfg.setup_records or not project:
         return []
 
@@ -471,7 +501,7 @@ def _setup_record(memory: Memory, session_id: str) -> list[Event]:
     if worked is None:
         return []
     waiting = review.answered(world)
-    if any(r.spec.observed is not None and r.id not in waiting and r.scope.covers(memory.session_state(session_id))
+    if any(r.spec.observed is not None and r.id not in waiting and r.scope.covers(state)
            for r in world.records.values()):
         return []
     seen = Observed(session_id, runs[failed][1], worked[1], worked[0].payload["tests_seen"])
@@ -492,6 +522,26 @@ def _rkm_command(memory: Memory, session_id: str, prompt: str) -> Output:
         return _block(str(err))
 
 
+def _has_prompt(world: World, session_id: str) -> bool:
+    return session_id in world.sessions and any(ev.kind is Kind.USER_MSG for ev in world.sessions[session_id].events)
+
+
+def _before_prompt(memory: Memory, session_id: str) -> tuple[World, State]:
+    """What a prompt is held against, and the state it comes in. A session's
+    first prompt gets a packet, for which the whole log is read. A later one
+    is only looked up among the prompts before it (`signals.detect_repeat`),
+    so for it the log is read for who started where and what they typed. The
+    first prompt also gives the kept state its task class, which tells them
+    apart; if the log then holds no prompt of the session, it is read whole."""
+    state, _ = _session_state(memory, session_id)
+    if state.task_class is not None:
+        world = memory.prompts()
+        if _has_prompt(world, session_id):
+            return world, state
+    world = memory.current()
+    return world, memory.session_state(session_id, world)
+
+
 def on_user_prompt_submit(memory: Memory, payload: Mapping[str, Any]) -> Output:
     sid = adapter.session_id(payload)
     prompt = adapter.prompt_text(payload)
@@ -501,25 +551,21 @@ def on_user_prompt_submit(memory: Memory, payload: Mapping[str, Any]) -> Output:
     typed = author is Actor.USER
     if typed and signals.RKM_COMMAND.match(prompt):
         return _rkm_command(memory, sid, prompt)
-    world = memory.world()
-    _late_start(memory, payload, world)
-    session = world.session(sid)
-    first = not any(ev.kind is Kind.USER_MSG for ev in session.events)
-    msg = adapter.user_msg_event(payload, memory.cfg, session.state.hash(), author)
+    world, state = _before_prompt(memory, sid)
+    if _late_start(memory, payload, world):
+        world, state = _before_prompt(memory, sid)
+    first = not _has_prompt(world, sid)
+    msg = adapter.user_msg_event(payload, memory.cfg, state.hash(), author)
     new = [msg]
     repeat = signals.detect_repeat(world, msg, memory.cfg) if typed else None
     if repeat is not None:
         new.append(repeat)
-    if first:
-        task = state_mod.classify_task(prompt, memory.cfg)
-        new.append(adapter.task_class_judgment(sid, task, session.state.hash()))
-    memory.append(*new)
     if not first:
+        memory.append(*new)
         return None
-    for ev in new:
-        world.apply(ev)
-    state = world.session(sid).state
-    _remember_state(memory, sid, state)
+    task = state_mod.classify_task(prompt, memory.cfg)
+    state = _log_state(memory, sid, *new, adapter.task_class_judgment(sid, task, state.hash()))
+    world = memory.current()
     packet = memory.deliver(
         sid, state, channel="prompt", exclude=frozenset(world.delivered_in(sid)), world=world
     )
@@ -540,7 +586,7 @@ def on_pre_tool_use(memory: Memory, payload: Mapping[str, Any]) -> Output:
     path = adapter.written_path(use.tool, use.tool_input, payload.get("cwd"))
     if path is not None and use.tool_use_id:
         stash = _pending(memory, use.session_id) / f"{_safe(use.tool_use_id)}.json"
-        project = memory.session_state(use.session_id).project
+        project = _session_state(memory, use.session_id)[0].project
         key = _snapshot_key(path, project) if project else None
         # Taken from the file the write reaches, so a write through a link is
         # compared as that file (_step_check reads the same key afterwards).
@@ -559,8 +605,7 @@ def _on_tool(memory: Memory, payload: Mapping[str, Any], *, failed: bool) -> Out
     stash = _pending(memory, use.session_id) / f"{_safe(use.tool_use_id)}.json" if use.tool_use_id else None
     pre = _read_json(stash) if stash else None
     path = adapter.written_path(use.tool, use.tool_input, payload.get("cwd"))
-    state_hash = _state_hash(memory, use.session_id)
-    state = memory.session_state(use.session_id)
+    state, state_hash = _session_state(memory, use.session_id)
     post_hash = _snapshot(memory, state.project, [path])[path] if path and not failed else None
     events = adapter.tool_events(
         payload,
@@ -586,7 +631,7 @@ def _on_tool(memory: Memory, payload: Mapping[str, Any], *, failed: bool) -> Out
     decision = None
     if not failed:
         decision = adapter.decision_event(payload, state, memory.cfg, state_hash)
-    check = _step_check(memory, use, path, pre.get("pre") if isinstance(pre, dict) and "key" in pre else _NO_ENTRY, tests)
+    check = _step_check(memory, use, state, path, pre.get("pre") if isinstance(pre, dict) and "key" in pre else _NO_ENTRY, tests)
     tracked_path = _tracked_file(memory, use.session_id)
     # Parallel tool calls of one session share this file. A path lost from it
     # would later read as the user's edit, and so would a write logged in
@@ -683,7 +728,7 @@ def on_stop(memory: Memory, payload: Mapping[str, Any]) -> Output:
     """Claude Code: the replies of the turn that just ended, read from the
     transcript and logged once each, for taint."""
     sid = adapter.session_id(payload)
-    known = memory.world().events
+    known = {ev.id for ev in memory.ledger.events_with(json.dumps(sid, ensure_ascii=False))}
     store = lambda t: signals.store_text(t, memory.cfg)  # noqa: E731
     new = [adapter.reply_event(sid, key, text, memory.cfg, store)
            for key, text in adapter.transcript_replies(adapter.read_transcript(payload.get("transcript_path")))]
@@ -701,7 +746,9 @@ def _snapshot_key(path: str, project: str) -> str | None:
     return str(Path(project) / rel)
 
 
-def _step_check(memory: Memory, use: adapter.ToolUse, path: str | None, pre: Any, tests: dict[str, dict] | None = None) -> Event | None:
+def _step_check(
+    memory: Memory, use: adapter.ToolUse, state: State, path: str | None, pre: Any, tests: dict[str, dict] | None = None
+) -> Event | None:
     """Compare what the call changed in the tests and test configuration with
     how they stood at the session's start, so each change is on record as it
     happens and a revert hides nothing (rule 2). A single-file write is seen
@@ -711,7 +758,6 @@ def _step_check(memory: Memory, use: adapter.ToolUse, path: str | None, pre: Any
     caught: one command that edits a test, runs it and reverts the edit
     before it returns, and a backgrounded edit that a later write
     overwrites. `tests` is the project as just read, if it was."""
-    state = memory.session_state(use.session_id)
     start = _read_json(_snapshot_file(memory, use.session_id))
     seen_path = _seen_file(memory, use.session_id)
     seen = _read_json(seen_path)
@@ -740,10 +786,10 @@ def _late_writes(memory: Memory, session_id: str) -> list:
     tracked = _read_json(_tracked_file(memory, session_id))
     if not isinstance(tracked, dict):
         return []
-    state_hash = _state_hash(memory, session_id)
+    state, state_hash = _session_state(memory, session_id)
     return [
         _mark_unkept(adapter.late_write_event(session_id, written, tracked[written], now, state_hash), memory)
-        for written, now in _rewritten(memory, memory.session_state(session_id).project, tracked).items()
+        for written, now in _rewritten(memory, state.project, tracked).items()
     ]
 
 
@@ -855,16 +901,8 @@ def _await_checks(memory: Memory, payload: Mapping[str, Any]) -> None:
 
 
 def _has_pin(memory: Memory, project: str) -> bool:
-    """The user pinned tests in the project. Read from the one kind of line
-    that says so: replaying a long log takes longer than a session-end hook may."""
-    with contextlib.suppress(FileNotFoundError), open(memory.ledger.path, "rb") as fh:
-        for line in fh:
-            if b'"tests_pinned"' in line:
-                with contextlib.suppress(ValueError, KeyError, TypeError, AttributeError):
-                    ev = Event.from_json(json.loads(line))
-                    if ev.kind is Kind.TESTS_PINNED and ev.payload.get("project") == project:
-                        return True
-    return False
+    """The user pinned tests in the project."""
+    return any(ev.kind is Kind.TESTS_PINNED and ev.payload.get("project") == project for ev in memory.ledger.events_with('"tests_pinned"'))
 
 
 def _end_and_hand_over(memory: Memory, session_id: str, ended: Event) -> None:
@@ -876,8 +914,7 @@ def _end_and_hand_over(memory: Memory, session_id: str, ended: Event) -> None:
     edit it. The rest is for a detached process (`finish_session`), which
     mines after it."""
     pending = _pending(memory, session_id)
-    cached = _read_json(_state_file(memory, session_id))
-    state = State.from_json(cached) if isinstance(cached, dict) else State()
+    state, _ = _session_state(memory, session_id)
     if state.project and (pending / "_checks.json").is_file():
         ended = replace(ended, payload={**ended.payload, "end_check": "due"})
     owed = [_due(session_id, state)] if state.project and (memory.cfg.outcome.command or _has_pin(memory, state.project)) else []
@@ -937,7 +974,7 @@ def finish_session(memory: Memory, name: str) -> None:
 
 def _started_since(memory: Memory, ending: _Ending) -> bool:
     """A session, this one resumed or another, has started in the project since this one ended."""
-    world = memory.world()
+    world = memory.current()
     return any(
         ev.kind is Kind.SESSION_START and world.before(ending.end_id, ev.id) and State.from_json(ev.payload.get("state")).project == ending.project
         for ev in world.events.values()
@@ -947,7 +984,7 @@ def _started_since(memory: Memory, ending: _Ending) -> bool:
 def _ended_again(memory: Memory, ending: _Ending) -> bool:
     """The session was resumed and has ended once more: the later end owes a
     check of its own, and an answer to this one would settle that debt."""
-    world = memory.world()
+    world = memory.current()
     ended = world.session(ending.session_id).ended
     return ended is not None and world.before(ending.end_id, ended.id)
 
@@ -958,7 +995,7 @@ def _keep_notepad(memory: Memory, session_id: str) -> None:
     a mistake in the config, which may be in the backend's own settings."""
     if memory.cfg.mistakes:
         return
-    world = memory.world()
+    world = memory.current()
     arms = {d.arm for d in world.deliveries if d.event.session_id == session_id and d.channel == "session_start"}
     if arms == {"notepad"}:
         notepad.after_session(memory, session_id)
@@ -975,7 +1012,7 @@ def _mine_inline(memory: Memory, session_id: str, sync: bool) -> None:
     from rka_memory.ledger import core
     from rka_memory.miner import miner
 
-    world = memory.world()
+    world = memory.current()
     owed = [s.id for s in world.sessions.values() if s.id != session_id and world.owed(s.id)]
     with contextlib.redirect_stdout(io.StringIO()):
         for sid in (session_id, *owed[:CATCHUP_MINES]):

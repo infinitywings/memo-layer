@@ -43,7 +43,7 @@ def run(memory: Memory, prompt: str, session_id: str) -> str:
     if match is None:
         raise CommandError(USAGE)
     verb, target, rest = match.group(1).lower(), match.group(2), (match.group(3) or "").strip()
-    world = memory.world()
+    world = memory.current()
     if verb == "defeat":
         owner = next((r.id for r in world.records.values() for link in r.links if link.via == target), None)
         if owner is None:
@@ -87,7 +87,7 @@ def _settle(memory: Memory, target: str, session_id: str) -> str:
 
 
 def _rung(memory: Memory, record_id: str) -> str:
-    rung = memory.world().records[record_id].rung
+    rung = memory.current().records[record_id].rung
     return rung.value if rung else "unrated"
 
 
@@ -95,7 +95,7 @@ def _other_words(memory: Memory, record_id: str) -> str:
     """The wordings of a rejected rule that still reach the agent. Only the
     user withdraws, and only by naming the record: that they say the same is
     the extractor's reading."""
-    world = memory.world()
+    world = memory.current()
     left = [world.records[r] for r in world.wordings(record_id) if world.records[r].rung in DELIVERABLE]
     if not left:
         return ""

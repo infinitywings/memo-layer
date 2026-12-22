@@ -161,13 +161,14 @@ def _did_not_run(world: World, last: Event | None) -> bool:
                    for e in world.session(last.session_id).events)
 
 
-def in_log(memory: Memory, world: World, project: str | None) -> dict[str, str]:
+def in_log(memory: Memory, world: World, project: str | None, now: datetime | None = None) -> dict[str, str]:
     """What the log says is not working for the user, by cause and in counts:
     rules they stated that are not in force, said once after each change, and
-    a check of theirs that cannot run in `project`."""
+    a check of theirs that cannot run in `project`. A session start passes the
+    `now` its other labels have, so that they serve here too."""
     cfg, out = memory.cfg, {}
     held = not cfg.mistakes and any(r.rung not in DELIVERABLE and in_users_words(r, world) for r in world.records.values())
-    rules = views.unsettled(world, memory.labels(world), cfg) if held else []
+    rules = views.unsettled(world, memory.labels(world, now), cfg) if held else []
     moved = max((m.ts for rid in rules for m in world.records[rid].history[-1:]), default="")
     if moved > str(_read(cfg.ledger_dir / TOLD).get("rules") or ""):
         s, are, them = ("", "is", "it") if len(rules) == 1 else ("s", "are", "them")

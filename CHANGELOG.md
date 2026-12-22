@@ -84,7 +84,18 @@ Follow "Upgrade" in [INSTALL.md](INSTALL.md), start new sessions, and run `rka-m
 
 ### Speed
 
-- (to fill)
+- Hooks stay quick on a long log. The table gives median times in seconds on made-up logs of 14,000 and 42,000 events. "Before" is this version without the change, not 0.1.1.
+
+  | hook | 10 MB log, before | now | 30 MB log, before | now |
+  |---|---|---|---|---|
+  | session start | 6.32 | 0.37 | 24.49 | 0.84 |
+  | first prompt of a session | 1.72 | 0.35 | 6.72 | 0.78 |
+  | later prompt | 0.94 | 0.16 | 2.61 | 0.22 |
+  | after a shell command | 1.80 | 0.13 | 4.96 | 0.13 |
+  | session end | 1.00 | 0.14 | 2.57 | 0.14 |
+
+- A tool call no longer reads the log. A session start and a first prompt read it once.
+- `taint-cache.json` in the log directory saves the next session start time. It holds no text, and you can delete it at any moment: the start after that takes 0.63 s on the 10 MB log instead of 0.37 s. No record's level depends on it.
 
 ### Experiments
 

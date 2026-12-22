@@ -138,8 +138,8 @@ def evaluate_sequential(rec: RecordState, world: World, cfg: Config, suspect: fr
     user's check never judged scores nothing: without a verdict its outcome
     would rest on the user's edits alone."""
     coins: dict[str, tuple[str, float]] = {}
-    for ev in world.trials:
-        if ev.payload.get("record_id") == rec.id and ev.session_id not in coins:
+    for ev in world.coins(rec.id):
+        if ev.session_id not in coins:
             q = float(ev.payload.get("q") or cfg.trials.q)
             coins[ev.session_id] = (str(ev.payload.get("arm")), q)
     logs = [0.0] * len(U_GRID)
@@ -220,20 +220,25 @@ def _corrected(world: World, session: Session) -> bool:
     """The user undid or edited what the session wrote, or a later session of
     its project had to ask for the same thing again. The repeat is logged in
     the session that asks, and says that the earlier one fell short."""
-    for e in world.events.values():
-        if e.kind in CORRECTIONS and e.payload.get("write_session_id") == session.id:
-            return True
-        if e.kind is Kind.USER_REPEAT and world.state_of(e).project == session.state.project:
-            first = world.events.get(str(e.payload.get("matched_event_id") or ""))
-            if first is not None and first.session_id == session.id:
-                return True
-    return False
+    memo = world.memo("corrected")
+    if "sessions" not in memo:
+        found = set()
+        for e in world.events.values():
+            if e.kind in CORRECTIONS:
+                if isinstance(wrote := e.payload.get("write_session_id"), str):
+                    found.add(wrote)
+            elif e.kind is Kind.USER_REPEAT:
+                first = world.events.get(str(e.payload.get("matched_event_id") or ""))
+                if first is not None and world.state_of(e).project == world.state_of(first).project:
+                    found.add(first.session_id)
+        memo["sessions"] = found
+    return session.id in memo["sessions"]
 
 
 def _outcome_check(session: Session) -> bool | str | None:
     """The verdict of the session's last outcome check: True or False, None
     when it ran none, and "due" when one was due and never logged a result."""
-    checks = [e for e in session.events if e.kind is Kind.CHECK and e.payload.get("check") == "outcome"]
+    checks = [e for e in session.checks if e.payload.get("check") == "outcome"]
     if not checks:
         return None
     last = checks[-1].payload
@@ -244,7 +249,7 @@ def _judged(session: Session) -> bool:
     """The user's check ran on the session's work. One the runner could not
     start, for want of an interpreter, a confinement or a command, logs a
     failure that says so and judged nothing."""
-    checks = [e.payload for e in session.events if e.kind is Kind.CHECK and e.payload.get("check") == "outcome"]
+    checks = [e.payload for e in session.checks if e.payload.get("check") == "outcome"]
     return bool(checks) and "passed" in checks[-1] and checks[-1].get("error") != "not configured"
 
 
@@ -253,8 +258,8 @@ def _owed(session: Session) -> Event | None:
     result: the user's outcome check, or an isolation re-run beside it, of
     which a resumed session owes one for each end (`evidence.reruns_owed`)."""
     outcome = None
-    for e in session.events:
-        if e.kind is Kind.CHECK and e.payload.get("check") == "outcome":
+    for e in session.checks:
+        if e.payload.get("check") == "outcome":
             outcome = None if "passed" in e.payload else e
     return outcome or next(iter(reruns_owed(session)), None)
 
@@ -305,8 +310,8 @@ def evaluate(rec: RecordState, world: World, cfg: Config, suspect: frozenset[str
     coin choose which sessions count; scored this way, no such session can
     help a record pass."""
     arms: dict[str, str] = {}
-    for ev in world.trials:
-        if ev.payload.get("record_id") == rec.id and ev.session_id not in arms:
+    for ev in world.coins(rec.id):
+        if ev.session_id not in arms:
             arms[ev.session_id] = str(ev.payload.get("arm"))
     counts = {"treated": [0, 0], "withheld": [0, 0]}
     m = cfg.trials.m

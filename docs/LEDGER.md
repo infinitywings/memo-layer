@@ -13,6 +13,8 @@ The local spool is `~/.rka-memory/ledger.jsonl`. `rka-memory sync` copies it int
 
 The Docker setup for dsh (`docker/dsh`, `scripts/dsh-docker`) mounts the same spool into the container. File locks may not cross the Docker VM, so if the host and the container append at the same moment one line can tear; the reader skips a line that does not parse instead of failing.
 
+`taint-cache.json` beside the log holds answers and no words: for each rule the user stated, by a hash, whether the agent had written it before (DESIGN_V3 3.2). To work that out everything the agent wrote has to be read, which takes longer than a hook may. The answers are taken only while the log still begins with the bytes they were worked out from, the content store files those bytes name are unchanged, no session has got its start since, and the code is the same (`rka_memory/ledger/recall.py`). Nothing depends on the file but time, and it can be deleted at any moment.
+
 ## Kinds and payloads
 
 | kind | actor | payload | grounding polarity |

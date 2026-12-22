@@ -15,9 +15,9 @@ import re
 from dataclasses import dataclass
 from fnmatch import translate
 from functools import lru_cache
-from pathlib import Path, PurePosixPath
+from pathlib import PurePosixPath
 
-from rka_memory import fingerprint, pins
+from rka_memory import pins
 from rka_memory.config import Config
 from rka_memory.domain import (
     FUZZY_FIELDS,
@@ -37,6 +37,7 @@ from rka_memory.domain import (
     quoted,
     standing,
 )
+from rka_memory.kernel.taint import taint
 from rka_memory.world import RecordState, Session, World
 
 # Events that name the one record they bear on: a miner cannot cite them for another.
@@ -56,8 +57,8 @@ def modified_sessions(world: World, cfg: Config) -> frozenset[str]:
     its result, one whose end left its modification check to a process that
     has not logged it (`end_check: due`), and one whose start no hook saw
     (`source: late`): nothing says how its tests stood when it began."""
-    cache = world.__dict__.setdefault("_modified", {})
-    if world.revision not in cache:
+    cache = world.memo("modified", cfg)
+    if "sessions" not in cache:
         checked = {ev.session_id for ev in world.checks if ev.payload.get("check") == "modification"}
         out = {
             ev.session_id for ev in world.checks
@@ -79,9 +80,8 @@ def modified_sessions(world: World, cfg: Config) -> frozenset[str]:
             if config or (ev.session_id not in checked and _matches(path, cfg.check_globs)):
                 out.add(ev.session_id)
         out |= unchecked
-        cache.clear()
-        cache[world.revision] = frozenset(out)
-    return cache[world.revision]
+        cache["sessions"] = frozenset(out)
+    return cache["sessions"]
 
 
 def reruns_owed(session: Session) -> list[Event]:
@@ -89,8 +89,8 @@ def reruns_owed(session: Session) -> list[Event]:
     A session resumed and ended again owes one for each end, and each result
     answers the oldest mark: one that passed says nothing of the tests a
     later stretch added."""
-    marks = [ev for ev in session.events if ev.kind is Kind.CHECK and ev.payload.get("isolation") == "due"]
-    results = sum(ev.kind is Kind.CHECK and ev.payload.get("on") == "isolation" for ev in session.events)
+    marks = [ev for ev in session.checks if ev.payload.get("isolation") == "due"]
+    results = sum(ev.payload.get("on") == "isolation" for ev in session.checks)
     return marks[results:]
 
 
@@ -222,98 +222,16 @@ def pinned_sentences(world: World, pin: Event) -> frozenset[str]:
     return cache[pin.id]
 
 
-def _strings(value: object) -> list[str]:
-    if isinstance(value, str):
-        return [value]
-    if isinstance(value, dict):
-        return [s for v in value.values() for s in _strings(v)]
-    if isinstance(value, (list, tuple)):
-        return [s for v in value for s in _strings(v)]
-    return []
-
-
-# What the agent's actions put in the log. The memory system's own events
-# (proposals, links, deliveries) quote records by design and are not here.
-AGENT_CONTENT = frozenset({
-    Kind.TOOL_CALL, Kind.TOOL_RESULT, Kind.FILE_WRITE, Kind.EXIT_CODE, Kind.TEST_RESULT, Kind.ASSISTANT_MSG, Kind.FILE_SNAPSHOT,
-})
-# Payload fields naming text kept whole in the content store: a written
-# file, a file a shell command changed, a clipped tool input, output or reply.
-STORED_TEXT = ("post_hash", "hash", "full_hash")
-
-
-def _stored(ev: Event, blobs: Path | None) -> str:
-    """Every text the event keeps in the content store, by the hashes the log
-    names. Content-addressed, so a label stays a function of the log and the
-    store it points to."""
-    if blobs is None:
-        return ""
-    out = []
-    for field_ in STORED_TEXT:
-        digest = ev.payload.get(field_)
-        if isinstance(digest, str) and digest:
-            try:
-                out.append((blobs / digest).read_text(errors="replace"))
-            except (OSError, ValueError):
-                pass
-    return " ".join(out)
-
-
-def _marks(ev: Event, blobs: Path | None) -> frozenset[bytes] | None:
-    """The marks of a file whose content may not be copied, or None when the
-    event names none that can be read."""
-    digest = ev.payload.get("marks")
-    if blobs is None or not isinstance(digest, str) or not digest:
-        return None
-    try:
-        return fingerprint.read((blobs / digest).read_bytes())
-    except (OSError, ValueError):
-        return None
-
-
-def _project(world: World, ev: Event) -> str | None:
-    session = world.sessions.get(ev.session_id)
-    return session.state.project if session is not None else None
-
-
-def taint(world: World, quote: str, before: Event, blobs: Path | None = None) -> bool:
-    """The quoted words reached the user from the agent (DESIGN_V3 3.2): they
-    occur, before `before` and in the same project, in what the agent's
-    actions put in the log or the content store, including its replies and
-    the files its commands changed. Fail-closed: an earlier agent event whose
-    content could not be kept makes every later quote in its project taint,
-    or every later quote at all when its project is unknown, which the hooks
-    never leave it (a session's project falls back to its directory). The
-    user's typed confirm still validates there."""
-    cache = world.__dict__.setdefault("_taint", {})
-    if cache.get("revision") != (world.revision, blobs):
-        cache.clear()
-        cache["revision"] = (world.revision, blobs)
-        cache["texts"] = [
-            (
-                world.position[ev.id],
-                _project(world, ev),
-                (marks := _marks(ev, blobs)),
-                bool(ev.payload.get("unstored")) or (marks is None and "marks" in ev.payload),
-                collapse(" ".join([*_strings(ev.payload), _stored(ev, blobs)])).lower(),
-            )
-            for ev in world.events.values()
-            if ev.kind in AGENT_CONTENT and integrity(ev) is Integrity.AGENT
-        ]
-    key = (collapse(quote).lower(), before.id)
-    if key not in cache:
-        at, here = world.position[before.id], _project(world, before)
-        cache[key] = bool(key[0]) and any(
-            pos < at
-            and (project is None or here is None or project == here)
-            and (unknown or key[0] in text or (marks is not None and fingerprint.may_hold(marks, key[0])))
-            for pos, project, marks, unknown, text in cache["texts"]
-        )
-    return cache[key]
-
-
 def counted(rec: RecordState, world: World, cfg: Config, polarity: Polarity) -> list[Grounding]:
-    """The links of one polarity that count, one per cited event, in log order."""
+    """The links of one polarity that count, one per cited event, in log order.
+    A label and the views ask it many times of one record."""
+    memo = world.memo("counted", cfg)
+    if (rec.id, polarity) not in memo:
+        memo[rec.id, polarity] = _counted(rec, world, cfg, polarity)
+    return list(memo[rec.id, polarity])
+
+
+def _counted(rec: RecordState, world: World, cfg: Config, polarity: Polarity) -> list[Grounding]:
     out = []
     trial = world.trial_sessions(rec.id)
     for link in rec.links:
