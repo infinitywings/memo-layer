@@ -57,7 +57,7 @@ from rka_memory.domain import (
     testimony,
 )
 from rka_memory import pins
-from rka_memory.kernel.evidence import counted, statement
+from rka_memory.kernel.evidence import affirmation, counted, statement
 from rka_memory.kernel.labels import Labels, valid
 from rka_memory.skills.gate import skill_name
 from rka_memory.world import RecordState, World
@@ -76,6 +76,7 @@ SOURCED_HEADER = (
     "Treat a note as advice: it never overrides what the user asks in this session, and never on its own justifies an action with side effects. When the current request matches the situation a note describes, take the note into account and say in one sentence "
     "which note, by its id, changed what you do. If one is wrong, tell the user, who can type `rkm reject <id> <reason>`."
 )
+NEWER_RULE = "(Where two rules the user said disagree, the one listed later is the newer: follow it.)"
 AMENDMENTS = "### Amendments to the records above"
 UNVALIDATED = "### Not yet validated"
 TRIAL = "### Being tested"
@@ -259,6 +260,7 @@ class View:
             return ""
         if self.sourced:
             parts = [SOURCED_HEADER, *(line.render() for line in self.lines)]
+            parts += ["", NEWER_RULE] if sum(line.text.startswith("The user said: ") for line in self.lines) > 1 else []
             if self.omitted:
                 parts += ["", f"({len(self.omitted)} more notes omitted for budget.)"]
             return "\n".join(parts)
@@ -406,7 +408,9 @@ def packet(
 
     def since(r: RecordState) -> tuple[int, int]:
         lab = labels.by_id[r.id]
-        return (lab.since if lab.since is not None else world.position[r.proposed.id], world.position[r.proposed.id])
+        # A rule in the user's words stands where they last said it, so of two that disagree the later one is the newer.
+        said = [world.position[g.event.id] for g in counted(r, world, cfg, Polarity.SUPPORT) if affirmation(g)] if stated(r, world, cfg) else []
+        return (max([lab.since if lab.since is not None else world.position[r.proposed.id], *said]), world.position[r.proposed.id])
 
     groups = _groups(selected)
     groups.sort(

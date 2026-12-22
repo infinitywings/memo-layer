@@ -98,6 +98,11 @@ class Session:
     ended: Event | None = None
     # Ledger position of the last event a miner prompt covered; None until one did.
     mined_through: int | None = None
+    # Last event of a miner prompt whose reply no run could read yet -> the
+    # number of those runs, and which replies are owed ("rules", "lessons").
+    unread: dict[str, tuple[int, tuple[str, ...]]] = field(default_factory=dict)
+    # Last events of the prompts the miner gave up on.
+    given_up: set[str] = field(default_factory=set)
     # Anchors this session's events touched or its user messages named.
     anchors: set[str] = field(default_factory=set)
 
@@ -202,6 +207,15 @@ class World:
         after = -1 if again or sess.mined_through is None else sess.mined_through
         events = [e for e in sess.events if e.kind in SHOWN_KINDS and self.position[e.id] > after]
         return events if any(e.kind not in SESSION_MARKERS for e in events) else []
+
+    def owed(self, session_id: str) -> tuple[str, int, tuple[str, ...]] | None:
+        """The prompt of the session to ask again before any later one: its
+        last event, the runs that could not read a reply to it, and which
+        replies they could not read. None when nothing is owed."""
+        sess = self.sessions[session_id]
+        covered = -1 if sess.mined_through is None else sess.mined_through
+        waiting = [last for last in sess.unread if self.position.get(last, -1) > covered]
+        return (waiting[0], *sess.unread[waiting[0]]) if waiting else None
 
     def deliverable(self) -> list[RecordState]:
         return [r for r in self.records.values() if r.rung in DELIVERABLE]
@@ -382,11 +396,22 @@ def _packet_delivered(world: World, ev: Event) -> None:
 
 def _cost(world: World, ev: Event) -> None:
     """A miner cost event names the last event its prompt covered. One
-    written before prompts were split covered everything before it."""
-    if ev.payload.get("component") != "miner":
+    written before prompts were split covered everything before it. One that
+    names replies it could not read covers nothing until the miner gives up."""
+    p = ev.payload
+    if p.get("component") != "miner":
         return
-    sess = world.session(ev.payload.get("session_id", ev.session_id))
-    through = world.position.get(ev.payload.get("through") or "", world.position[ev.id])
+    sess = world.session(p.get("session_id", ev.session_id))
+    last = str(p.get("through") or "")
+    if p.get("unread") and not p.get("gave_up"):
+        sess.unread[last] = (sess.unread.get(last, (0, ()))[0] + 1, tuple(p["unread"]))
+        return
+    sess.unread.pop(last, None)
+    through = world.position.get(last, world.position[ev.id])
+    first = world.position.get(p.get("from") or "", through)
+    sess.given_up = {e for e in sess.given_up if not first <= world.position.get(e, -1) <= through}
+    if p.get("gave_up"):
+        sess.given_up.add(last)
     sess.mined_through = max(through, sess.mined_through if sess.mined_through is not None else -1)
 
 

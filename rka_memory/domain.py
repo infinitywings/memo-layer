@@ -10,10 +10,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import time
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
+from functools import lru_cache
 from pathlib import Path
 from enum import StrEnum
 from typing import Any, Callable, Mapping, Sequence
@@ -270,36 +272,221 @@ def collapse(text: str) -> str:
     return " ".join(str(text).split())
 
 
+# A prompt a person typed is kept whole up to this length: a rule may stand
+# after a log they pasted, and only the logged words can confirm it.
+PROMPT_MAX_CHARS = 40_000
+
+
+def kept_text(text: str, limit: int) -> dict[str, Any]:
+    """A prompt as its event keeps it. `cut_from` gives the length of one that
+    was longer than `limit`, so no reader takes the part for the whole."""
+    kept: dict[str, Any] = {"text": text[:limit], "sha": hashlib.sha256(text.encode()).hexdigest()}
+    return {**kept, "cut_from": len(text)} if len(text) > limit else kept
+
+
 # The one check of a statement quoted from a user message, shared by the rule
 # extractor and the validity engine so the two cannot disagree.
 QUOTE_CHARS = (12, 400)
 MAX_STANDING_CHARS = 80
 STANDING_WINDOW = 200
 
+_CJK = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7af\uf900-\ufaff]")
+
+
+def quote_fits(quote: str) -> bool:
+    """`quote` is long enough to be a rule and short enough to be one. A
+    Chinese, Japanese or Korean character says about what two letters do, so
+    it counts as two toward the minimum; the maximum counts characters."""
+    q = collapse(quote)
+    return len(q) + len(_CJK.findall(q)) >= QUOTE_CHARS[0] and len(q) <= QUOTE_CHARS[1]
+
 
 def quoted(text: str, quote: str) -> bool:
     """The user wrote `quote`: a run of `text`, whitespace aside, of rule length."""
-    q = collapse(quote)
-    return QUOTE_CHARS[0] <= len(q) <= QUOTE_CHARS[1] and q in collapse(text)
+    return quote_fits(quote) and collapse(quote) in collapse(text)
+
+
+# Words that turn a sentence round, and phrases that hold such a word and do not.
+_NOT = r"(?:do|does|did|ca|wo|should|would|could|is|are|was|were|has|have|had|must|need|ai)n'?t"
+_NEGATION = re.compile(
+    r"\b(?:not|never|no|none|nor|neither|nobody|nothing|cannot|without|avoid\w*|stop(?:s|ped|ping)?|quit|instead of|rather than"
+    rf"|wrong|false|untrue|{_NOT})\b"
+    r"|[不没沒别別未勿莫非]|无需|無需|无须|禁止|停止|取消|ない|なく|ません|やめ|않|마세요|말아|말고|금지|못",
+    re.IGNORECASE,
+)
+_NO_NEGATION = re.compile(
+    r"\b(?:(?:do not|don'?t|never|not) forget|(?<!do )not only|no (?:matter|problem|worries|doubt)|(?:no|without)(?: any)? exceptions?)\b"
+    r"|(?:不要|不能|不可|别|別|切勿|勿)忘|忘れない|忘れなく|잊지\s*(?:마|말)\w*"
+    r"|特[别別]|(?:[区區级級类類分识識辨性]|(?<![这這那哪一两兩每几幾整])[个個])[别別]|[别別][的人名]|非常|除非|未[来來](?!得及)|差不多"
+    r"|不(?:管(?!理)|论|論|仅|僅|但|[过過](?![滤濾])|同(?![意步])|[错錯](?![过過])|[断斷](?![开開])|久|少|好意思|客气|客氣)"
+    r"|[没沒](?:问题|問題|事(?!先)|关系|關係)",
+    re.IGNORECASE,
+)
+
+
+def negated(text: str) -> bool:
+    """`text` holds a word that turns it round, such as never, don't or 不要."""
+    return _NEGATION.search(_NO_NEGATION.sub(" ", text.replace("\u2019", "'"))) is not None
+
+
+# Where a sentence ends, and where a clause inside one does.
+_STOP = re.compile(r"(?<!\be\.g)(?<!\bi\.e)(?<!\betc)(?<!\bvs)(?<!\.)[.!?](?=[\s\"')\]]|$)|[。！？；;]|(?<![:：])\f")
+_BREAK = re.compile(r"[,，\n\f]|\.\.+|…+|\s[-–—]+\s|—+|\s(?=(?:but|so|because|since|although|though|while)\s)", re.IGNORECASE)
+_TAIL_BREAK = re.compile(_BREAK.pattern + r"|\s(?=(?:and|or|if|when|unless|until|as|before|after|then|without|instead of|rather than)\s)", re.IGNORECASE)
+# "No, always use tabs" answers what came before it and governs nothing after it.
+_ANSWER = re.compile(
+    r"\W*(?:(?:actually|oh|ah|hm+|wait|ok|okay|well|sorry|and|but|so)\W+)*(?:no|nope|nah|不|不对|不對|不是|不行|不用|没有|没事)\s*[,:，：]", re.IGNORECASE
+)
+_JOINS = re.compile(r"(?:and|but|so|also|plus|therefore|instead)\b|所以|因此|但|不过|而且|并且|同时|另外", re.IGNORECASE)
+# An earlier clause that runs on into the quote's own ("I don't want you to, from now on, ..."), and a clause that hangs on one.
+_RUNS_ON = re.compile(rf"(?:\b(?:not|never|to|that|if|whether|think|believe|{_NOT})|不要|不能|不是|不想|别|別|说|說|觉得|认为|[:：])$", re.IGNORECASE)
+_HANGS_ON = re.compile(r"(?:that|whether|if|to|which|or|nor|like|such as|e\.g|i\.e)\b|或|例如|比如", re.IGNORECASE)
+_ORDERS_NOT = re.compile(r"(?:please\s+|you\s+|we\s+)*(?:don'?t|do not|never|avoid|stop|must not|不要|别|別|勿|禁止)", re.IGNORECASE)
+_REFERS_BACK = re.compile(
+    r"\s*(?:and\s+)?(?:(?:that|this|it|which)(?:'s|\s+is|\s+was|\s+would be)?\s+(?:not|wrong|bad|never|no)\b|(?:that|this|it|which)\s+(?:is|was)n'?t\b)"
+    r"|(?:(?:no|actually)\W+)*(?:(?:scratch|forget|ignore|drop) (?:that|this|it)|never ?mind)\b"
+    r"|这样?[就是]?(?:不[对行好可]|错)|(?:不要|不能|别)再?这样|不[对行]|算了",
+    re.IGNORECASE,
+)
+_ASKS = re.compile(
+    r"\W*(?:(?:so|and|but|ok|okay|hey|well|wait|then)\W+)*(?:(?:do|have)(?:n'?t)? (?:we|i|you|they)"
+    r"|(?:should|shall|does|did|is|are|am|was|were|can|could|would|will|must|has|may|might)(?:n'?t)?"
+    r" (?:we|i|you|they|he|she|it|this|that|there|the|these|those|our|my|your))\b",
+    re.IGNORECASE,
+)
+_ASKS_WITHIN = re.compile(
+    r"\b(?:whether|how come|wonder\w*)\b|(?<!that's )(?<!that is )(?<!this is )\bwhy\b|是否|是不是|要不要|该不该|能不能|可不可以|会不会|为什么|为啥|为何|干嘛",
+    re.IGNORECASE,
+)
+_ASKS_LAST = re.compile(r"[?？]\W*$|[吗嗎呢か까][\s。.]*$")
+# A request in the form of a question.
+_ASKS_POLITELY = re.compile(r"\W*(?:(?:hey|hi|also|and|so|then|ok|okay)\W+)*(?:can|could|would|will) you (?:please|kindly)\W*", re.IGNORECASE)
+_MID_WORD = re.compile(r"[A-Za-z0-9]{2}")
+CUT = "the quote starts or ends inside a word"
+NEGATED = "the user's sentence around the quoted words negates them"
+ASKED = "the user's sentence around the quoted words is a question"
+
+
+@lru_cache(maxsize=512)
+def _phrase(phrase: str) -> re.Pattern[str]:
+    """A standing phrase as whole words: "remember" is not in "remembered"."""
+    first, last = (r"(?<![A-Za-z0-9_])" if phrase[:1].isascii() else ""), (r"(?![A-Za-z0-9_])" if phrase[-1:].isascii() else "")
+    return re.compile(first + re.escape(phrase) + last, re.IGNORECASE)
+
+
+def _lines(text: str) -> str:
+    """`text` as `collapse` gives it, character for character, but with a line
+    break kept as one and a blank line as a form feed. The dot of a numbered
+    item, which ends no sentence, reads as a comma."""
+    out = re.sub(r"\s+", lambda m: " " if "\n" not in m[0] else "\n" if m[0].count("\n") == 1 else "\f", text.strip())
+    return re.sub(r"((?:^|[\n\f])\d+)\.(?= )", r"\1,", out.replace("\u2019", "'"))
+
+
+_ITEM = re.compile(r"\s?(?:[-*•+]|\d+[,)])\s")
+
+
+def _head(before: str) -> str:
+    """The part of the quote's sentence that comes before it, without code
+    spans and without an answer to what came earlier. An item of a list reads
+    on from the line that opens the list, not from the items above it."""
+    rows = re.split(r"[\n\f]", before)
+    if len(rows) > 1 and _ITEM.match(rows[-1]):
+        first = len(rows) - 1
+        for i in range(first - 1, -1, -1):
+            if _ITEM.match(rows[i]):
+                first = i
+            elif rows[i].endswith((":", "：")):
+                break
+        before = "\n".join([*(r.rstrip(".。") for r in rows[max(first - 1, 0) : first]), rows[-1]])
+    head = before[max((m.end() for m in _STOP.finditer(before)), default=0) :]
+    answer = _ANSWER.match(head)
+    return re.sub(r"`[^`\n\f]*`", "``", head[answer.end() :] if answer else head)
+
+
+def _turned(before: str, quote: str, after: str, phrases: tuple[str, ...]) -> str | None:
+    """Why the sentence `before + quote + after` ends in says something else
+    than `quote` alone does, or None."""
+    def holds_phrase(text: str) -> bool:
+        return any(_phrase(p).search(text) for p in phrases)
+
+    head = _head(before)
+    end = None if _STOP.search(quote[-1:]) else re.search(_STOP.pattern + r"|[\n\f]", after)
+    tail = "" if _STOP.search(quote[-1:]) else after[: end.end()] if end else after
+    clauses = [c.strip(" -*•>\"'(“‘「『") for c in _BREAK.split(head)]
+    own, earlier = clauses[-1], [c for c in clauses[:-1] if c]
+    if not own and earlier and _JOINS.match(earlier[-1]) and holds_phrase(earlier[-1]):
+        own = earlier.pop()  # "..., so from now on, <quote>"
+    bare = head
+    for p in phrases:
+        bare = _phrase(p).sub(" ", bare)
+    if not _ASKS_POLITELY.fullmatch(bare):
+        if _ASKS_LAST.search(quote + tail) or _ASKS.match(f"{own} {quote}".strip()) or _ASKS_WITHIN.search(own):
+            return ASKED
+    rest = _TAIL_BREAK.split(tail)
+    # A negation in an earlier clause ("The tests don't run on Windows, so ...")
+    # leaves the quote alone only when the quote's clause plainly starts anew.
+    anew = holds_phrase(f"{own} {quote} {rest[0]}") or (_JOINS.match(own) and not any(_ORDERS_NOT.match(c) or holds_phrase(c) and negated(c) for c in earlier))
+    listed = _HANGS_ON.match(own) or re.match(r"\s*[,，]?\s*(?:(?:or|nor)\b|或)", tail)
+    if not anew or listed or any(negated(c) and _RUNS_ON.search(c) for c in earlier):
+        own = " , ".join([*earlier, own])
+    if negated(own) or negated(rest[0]) or any(_REFERS_BACK.match(c.strip()) for c in rest[1:]):
+        return NEGATED
+    return None
+
+
+@lru_cache(maxsize=1024)
+def misquoted(text: str, quote: str, phrases: tuple[str, ...]) -> str | None:
+    """Why `quote`, cut from the user's `text`, does not say what the user
+    said, or None. "Don't always run the tests in parallel" holds the words
+    "run the tests in parallel", and a user who asks "should we always squash
+    commits?" has stated no rule. Read from the quote's own sentence, wherever
+    in `text` it stands; in doubt the quote is refused, since a rule the user
+    has to confirm costs less than one that says the opposite."""
+    lines, flat, q = _lines(text), collapse(text), collapse(quote)
+    spans = [m.span() for m in re.finditer(re.escape(q), flat)] if q else []
+    # "disallow" holds "allow".
+    whole = [(a, b) for a, b in spans if not _MID_WORD.fullmatch(flat[max(a - 1, 0) : a + 1]) and not _MID_WORD.fullmatch(flat[b - 1 : b + 1])]
+    if spans and not whole:
+        return CUT
+    return next((why for a, b in whole if (why := _turned(lines[:a], lines[a:b], lines[b:], phrases))), None)
+
+
+NO_PHRASE = "no standing phrase next to the rule in its message"
+PHRASE_NEGATED = "the user's sentence negates the standing phrase"
+
+
+@lru_cache(maxsize=1024)
+def standing_problem(text: str, quote: str, words: str, phrases: tuple[str, ...]) -> str | None:
+    """Why `words` do not mark the quoted rule as standing, or None when they
+    do: a short run of `text` that holds one of `phrases`, as whole words and
+    case aside, that lies within STANDING_WINDOW characters of the quote, and
+    that the user did not negate ("I can't remember why", "never mind").
+    Which words govern which rule stays a judgment; this bounds it to a known
+    phrase next to the rule."""
+    t, q, w = collapse(text), collapse(quote), collapse(words)
+    q_at = t.find(q)
+    if not w or len(w) > MAX_STANDING_CHARS or q_at < 0:
+        return NO_PHRASE
+    q_end, lines, why = q_at + len(q), _lines(text), NO_PHRASE
+    held = [m.span() for p in phrases for m in _phrase(p).finditer(t)]
+    at = t.find(w)
+    while at >= 0:
+        end = at + len(w)
+        if max(at - q_end, q_at - end, 0) <= STANDING_WINDOW and any(at <= a and b <= end for a, b in held):
+            # What the user wrote in front of the phrase, in its clause, and
+            # the phrase itself, but for what the quote already shows.
+            before = _BREAK.split(_head(lines[q_end if q_end <= at else 0 : at]))[-1] if not q_at <= at < q_end else ""
+            outside = t[at : min(end, q_at) if at < q_at else end] if not q_at <= at < q_end else t[max(at, q_end) : end]
+            if not negated(f"{before} {outside}"):
+                return None
+            why = PHRASE_NEGATED
+        at = t.find(w, at + 1)
+    return why
 
 
 def standing(text: str, quote: str, words: str, phrases: Sequence[str]) -> bool:
-    """`words` mark the quoted rule as standing: a short run of `text` that
-    holds one of `phrases` (case aside) and lies within STANDING_WINDOW
-    characters of the quote. Which words govern which rule stays a judgment;
-    this bounds it to a known phrase next to the rule."""
-    t, q, w = collapse(text), collapse(quote), collapse(words)
-    if not w or len(w) > MAX_STANDING_CHARS or not any(p.lower() in w.lower() for p in phrases):
-        return False
-    q_at = t.find(q)
-    if q_at < 0:
-        return False
-    at = t.find(w)
-    while at >= 0:
-        if max(at - (q_at + len(q)), q_at - (at + len(w)), 0) <= STANDING_WINDOW:
-            return True
-        at = t.find(w, at + 1)
-    return False
+    """`words` mark the quoted rule as standing (`standing_problem`)."""
+    return standing_problem(text, quote, words, tuple(phrases)) is None
 
 
 @dataclass(frozen=True)

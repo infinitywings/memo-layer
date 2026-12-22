@@ -18,7 +18,7 @@ The Docker setup for dsh (`docker/dsh`, `scripts/dsh-docker`) mounts the same sp
 | kind | actor | payload | grounding polarity |
 |---|---|---|---|
 | session_start | runner | `state` (State JSON), `source`, `cwd`, `transcript_path`, `model`, `harness` (`claude_code` or `dsh`), `parent_session` (set for dsh subagents) | none |
-| user_msg | user | `text` (truncated), `sha`, `prompt_id` | support or counter |
+| user_msg | user, app | `text` (whole up to 40,000 characters; one an application composed, up to `signals.payload_max_chars`), `sha`, `prompt_id`, and `cut_from`, the length of a longer prompt | support or counter |
 | tool_call | model | `tool`, `input` (one-line summary: Bash command, file path, skill name), `tool_use_id` | none |
 | tool_result | tool, env | `tool`, `tool_use_id`, `ok`, `summary` (truncated). From env: what the user's outcome check printed, `tool` = `outcome check`, `exit_code`, `output` (its tail) | support or counter |
 | file_write | tool | `path`, `pre_hash` (`absent` if new), `post_hash`, `tool`, `tool_use_id` | none |
@@ -36,7 +36,7 @@ The Docker setup for dsh (`docker/dsh`, `scripts/dsh-docker`) mounts the same sp
 | rung_change | runner | `record_id`, `from`, `to`, `cause_ids`, `reason`, `since`, `acceptance_check` (on L3). Since Design v2 layer 2 a derived audit event: the kernel never reads it | none |
 | scope_narrowed | runner | `record_id`, `field`, `value`, `cause_ids`. Written only by the v1 engine; still folded into the record's scope as an applicability condition | none |
 | judgment | model, runner | session: `target=session`, `session_id`, `field`, `value`, `judge`; record: `target=record`, `record_id`, `field`, `value`, `applies`, `judge` | none |
-| cost | runner | `component` (miner, gate), `session_id`, `tokens`, `seconds`; a miner cost also names `through`, the last event its prompt covered | none |
+| cost | runner | `component` (miner, gate), `session_id`, `tokens`, `seconds`; a miner cost also names `from` and `through`, the first and last event its prompt covered. With `unread` (`rules`, `lessons`) it names the replies that could not be read: it then covers nothing, and a later run asks for them again, unless `gave_up` is true | none |
 | workspace_reset | runner | `path`: a project path a test harness removed between sessions as housekeeping; file-change detection skips a write to that path made before the reset | none |
 | check | runner | `check`, `passed`. Citations and falsifiers (`citation`, `falsifier`): `record_id`, `paths`, `anchors`, `path`, `quote`. Modification checks of rule 2 (`modification`): `paths` changed, with `added` at session end (and `isolation: due` when a re-run follows), `on` = `write` (one file-tool write), `shell` (the project re-read after any other tool not known to be read-only) or `isolation` (every test re-run alone at session end, with `tests`, `failed` ids and `error`). The user's outcome check (`outcome`, DESIGN_V2 5.3): first `status: due`, then `passed`, with `exit_code` or `error`; a trial's outcome. Logged before any label reads it | a failed citation or falsifier withdraws its record; a passing check never grounds |
 | trial | runner | `record_id`, `arm` (treated or withheld), `q`, `coin` (the draw from `sha256(session, record)`), logged before the session's packet is built | none |

@@ -383,14 +383,14 @@ def test_only_procedures_keep_steps_and_checks_and_unknown_dependencies_are_drop
 def test_invalid_json_records_cost_and_proposes_nothing(memory):
     lg = Ledger()
     session_one(memory, lg)
-    result = mine_session(memory, "s1", backend=FakeBackend("I could not find anything useful."))
+    result = mine_session(memory, "s1", backend=FakeBackend("I could not find anything useful.", "Still nothing."))
 
     assert (result.status, result.detail) == ("parse_error", "miner output holds no JSON object")
     assert [(e.kind, e.payload["tokens"], e.payload["seconds"]) for e in appended(memory, result)] == [
-        (Kind.COST, 1500, 2.0)
+        (Kind.COST, 3000, 4.0)
     ]
     assert memory.world().records == {}
-    assert memory.world().sessions["s1"].mined is True
+    assert memory.world().sessions["s1"].mined is False
 
 
 def test_failed_backend_call_leaves_session_unmined(memory):
@@ -880,7 +880,7 @@ def test_a_stated_rule_becomes_a_record_in_the_users_own_words_cited_to_the_mess
     assert [(e.kind, e.payload.get("tokens")) for e in appended(memory, result)][-1] == (Kind.COST, 1800)
 
 
-def test_a_restated_rule_adds_evidence_to_the_record_it_names_and_nothing_else(memory):
+def test_a_rule_restated_in_the_same_words_adds_evidence_and_a_wrong_id_does_not_lose_the_users_words(memory):
     from rka_memory.miner.miner import Drop
 
     lg = Ledger()
@@ -897,7 +897,7 @@ def test_a_restated_rule_adds_evidence_to_the_record_it_names_and_nothing_else(m
     second = mine_session(memory, "s2", backend=backend)
 
     assert f"- {rid}: {SUMMARY_RULE}" in backend.rule_prompts[0]
-    assert second.proposed == []
+    assert [p["content"] for p in second.proposed] == [f"Remember: {SUMMARY_RULE}"]
     assert second.links == [
         {"record_id": rid, "event_id": again.id, "polarity": "support", "reason": "the user stated this rule again"}
     ]
@@ -909,7 +909,7 @@ def test_rules_survive_a_miner_reply_that_does_not_parse(memory):
     lg = Ledger()
     stated_session(memory, lg, "s1", f"House rule: {SUMMARY_RULE}.")
     rules = {"rules": [{"quote": SUMMARY_RULE, "kind": "preference"}]}
-    result = mine_session(memory, "s1", backend=FakeBackend("no JSON here", rules=rules))
+    result = mine_session(memory, "s1", backend=FakeBackend("no JSON here", "nor here", rules=rules))
 
     assert (result.status, result.detail) == ("parse_error", "miner output holds no JSON object")
     assert [p["content"] for p in result.proposed] == [SUMMARY_RULE]
@@ -924,7 +924,7 @@ def test_an_extractor_reply_that_does_not_parse_leaves_the_miner_to_run(memory):
     reply = {"candidates": [{"content": "Reply with a Summary line", "kind": "preference"}]}
     result = mine_session(memory, "s1", backend=FakeBackend(reply, rules="none to report"))
 
-    assert result.status == "mined"
+    assert (result.status, result.detail) == ("parse_error", "extractor output holds no JSON object")
     assert result.dropped == [Drop("rule extractor", "extractor output holds no JSON object")]
     assert [p["content"] for p in result.proposed] == ["Reply with a Summary line"]
 

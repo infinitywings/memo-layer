@@ -714,7 +714,7 @@ def _mine_inline(memory: Memory, session_id: str, sync: bool) -> None:
 
     with contextlib.redirect_stdout(io.StringIO()):
         result = miner.mine_session(memory, session_id)
-        if result.status in (miner.MineStatus.BACKEND_ERROR, miner.MineStatus.NO_OUTPUT):
+        if result.status in (miner.MineStatus.BACKEND_ERROR, miner.MineStatus.NO_OUTPUT, miner.MineStatus.PARSE_ERROR):
             # What the failed prompt held stays unmined; say why, where a run can find it.
             with open(memory.cfg.ledger_dir / MINER_ERRORS, "a") as fh:
                 fh.write(f"{session_id} {result.status.value}: {result.detail}\n")
