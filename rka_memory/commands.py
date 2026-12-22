@@ -22,6 +22,7 @@ import re
 from typing import TYPE_CHECKING
 
 from rka_memory.domain import SCOPE_FIELDS
+from rka_memory.skills.export import remove_withdrawn
 
 if TYPE_CHECKING:
     from rka_memory.service import Memory
@@ -30,6 +31,7 @@ COMMAND = re.compile(r"^\s*rkm\s+(\w+)\s+(\S+)(?:\s+(.*))?$", re.IGNORECASE | re
 CONDITION = re.compile(r"^(\w+)=(\S+)(?:\s+(.*))?$", re.DOTALL)
 USAGE = "rka-memory: use `rkm confirm|reject|qualify|correct|replace|update|close|defeat|impact <id> ...`"
 WITH_TEXT = ("qualify", "correct", "replace")
+NO_TEXT = ("confirm", "close", "defeat", "impact")
 
 
 class CommandError(ValueError):
@@ -47,16 +49,16 @@ def run(memory: Memory, prompt: str, session_id: str) -> str:
         if owner is None:
             raise CommandError(f"rka-memory: no evidence link {target}; nothing recorded")
         memory.amend("defeat", owner, link=target, session_id=session_id)
-        memory.gate(session_id=session_id)
-        return f"rka-memory recorded defeat of {target}; {owner} now {_rung(memory, owner)}"
+        files = _settle(memory, owner, session_id)
+        return f"rka-memory recorded defeat of {target}; {owner} now {_rung(memory, owner)}{files}"
     if target not in world.records:
         raise CommandError(f"rka-memory: unknown record {target}; nothing recorded")
     if verb == "impact":
         return _impact_text(memory.impact(target))
     if verb in ("confirm", "reject"):
         memory.verdict(target, confirm=verb == "confirm", session_id=session_id, reason=rest)
-        memory.gate(session_id=session_id)
-        return f"rka-memory recorded {verb} for {target}; now {_rung(memory, target)}"
+        files = _settle(memory, target, session_id)
+        return f"rka-memory recorded {verb} for {target}; now {_rung(memory, target)}{files}"
     condition, text = None, rest
     if verb in ("update", "close"):
         cond = CONDITION.match(rest)
@@ -68,10 +70,19 @@ def run(memory: Memory, prompt: str, session_id: str) -> str:
     if verb != "close" and not text:
         raise CommandError(f"rka-memory: `rkm {verb}` needs the new text; nothing recorded")
     ev = memory.amend(verb, target, text=text, condition=condition, session_id=session_id)
-    memory.gate(session_id=session_id)
+    files = _settle(memory, target, session_id)
     new = ev.payload.get("record_id")
     tail = f"; {new} now {_rung(memory, new)}" if new else ""
-    return f"rka-memory recorded {verb} of {target}; {target} now {_rung(memory, target)}{tail}"
+    return f"rka-memory recorded {verb} of {target}; {target} now {_rung(memory, target)}{tail}{files}"
+
+
+def _settle(memory: Memory, target: str, session_id: str) -> str:
+    """Gate, then take away the exported skill of anything the command withdrew:
+    left to the next mining, a rejected skill could still load by itself.
+    Returns the end of the reply: what became of a skill file that is not gone."""
+    moved = {m.payload.get("record_id") for m in memory.gate(session_id=session_id)}
+    said = remove_withdrawn(memory, moved | {target})
+    return f". Skill files: {'; '.join(said)}" if said else ""
 
 
 def _rung(memory: Memory, record_id: str) -> str:

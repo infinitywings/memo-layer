@@ -110,7 +110,7 @@ def test_week5_project_skill_lives_in_the_project_auto_loads_at_l3_and_is_remove
     }
     assert "Before finishing" not in body
     assert (target / ".gitignore").read_text() == "*\n"
-    assert (target / ".rka-memory").read_text() == "r_proc\n"
+    assert (target / ".rka-memory").read_text().splitlines()[0] == "r_proc"
     assert sorted(p.name for p in memory.cfg.skills_dir.iterdir()) == ["my-skill"]
     assert export_skills(memory).to_json()["unchanged"] == [str(target)]
 

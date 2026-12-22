@@ -9,7 +9,7 @@ The ledger is an append-only list of events. Everything else (sessions, records,
 - `actor`: set by the adapter, never by the model. `domain.KIND_ACTORS` lists the actors each kind allows; constructing any other pair raises.
 - `state_hash`: hash of the session `State` when the event was written (empty for engine events).
 
-The local spool is `~/.rka-memory/ledger.jsonl`. `rka-memory sync` copies it into an RKA Core project as journal entries (`type=log`, tags `rka-memory`, `rkm-kind:<kind>`, `rkm-session:<sid>` and `rkm-seq:<ledger position>`, `request_id` = event id, so re-sending is idempotent). Core orders notes by a one-second `created_at`, so `rka-memory pull` restores ledger order from `rkm-seq`.
+The local spool is `~/.rka-memory/ledger.jsonl`. `rka-memory sync` copies it into an RKA Core project as journal entries (`type=log`, tags `rka-memory`, `rkm-kind:<kind>`, `rkm-session:<sid>` and `rkm-seq:<n>`, which counts up in ledger order, `request_id` = event id, so re-sending is idempotent). It goes on after the last event it sent, found by id, so lines removed by hand do not stop it. When that event is gone it reads what Core holds and sends the rest; an event that belongs before one Core already holds gets a fraction as its number (`rkm-seq:19/2`). It refuses a project that `rka-memory init` did not make. Core orders notes by a one-second `created_at`, so `rka-memory pull` restores ledger order from `rkm-seq`.
 
 The Docker setup for dsh (`docker/dsh`, `scripts/dsh-docker`) mounts the same spool into the container. File locks may not cross the Docker VM, so if the host and the container append at the same moment one line can tear; the reader skips a line that does not parse instead of failing.
 

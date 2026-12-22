@@ -16,7 +16,12 @@ DEFAULT_PATH = Path(__file__).resolve().parent / "default.yaml"
 
 
 def user_config_path() -> Path:
-    return Path(os.environ.get("RKA_MEMORY_CONFIG", "~/.rka-memory/config.yaml")).expanduser()
+    """The user's config: the file RKA_MEMORY_CONFIG names, else config.yaml in
+    the log's directory when RKA_MEMORY_DIR moves it. A log moved on its own
+    must not run under the settings of the user's real one, which name the
+    Core project that log is copied into."""
+    default = Path(os.environ.get("RKA_MEMORY_DIR") or "~/.rka-memory") / "config.yaml"
+    return Path(os.environ.get("RKA_MEMORY_CONFIG") or default).expanduser()
 
 
 @dataclass(frozen=True)
@@ -327,7 +332,7 @@ def from_dict(raw: dict[str, Any]) -> Config:
     if not arms or set(arms) - ARMS:
         raise ValueError(f"packet.arms must be a non-empty subset of {sorted(ARMS)}")
     return Config(
-        ledger_dir=Path(os.environ.get("RKA_MEMORY_DIR", raw["ledger"]["dir"])).expanduser(),
+        ledger_dir=Path(os.environ.get("RKA_MEMORY_DIR") or raw["ledger"]["dir"]).expanduser(),
         core_url=os.environ.get("RKA_MEMORY_CORE_URL", raw["core"]["url"]).rstrip("/"),
         core_project_id=raw["core"].get("project_id"),
         sync_on_session_end=bool(raw["core"].get("sync_on_session_end", True)),

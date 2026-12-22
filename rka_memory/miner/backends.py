@@ -47,13 +47,16 @@ def parse_cli_output(stdout: str, elapsed: float) -> Completion:
 
 
 ENV_PASSTHROUGH = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "SHELL")
+# How this machine reaches the network. Without them a CLI behind a proxy, or
+# behind one that signs with its own certificate, cannot reach its provider.
+ENV_NETWORK = ("HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "https_proxy", "http_proxy", "no_proxy", "NODE_EXTRA_CA_CERTS", "SSL_CERT_FILE")
 
 
 def miner_env(*prefixes: str) -> dict[str, str]:
-    """Only what the CLI needs to find itself and its login: the basics plus
-    the variables with one of its own `prefixes`. RKA_MEMORY_DISABLE stops
-    rka-memory's own hooks, or mining one session would log another."""
-    env = {k: v for k, v in os.environ.items() if k in ENV_PASSTHROUGH or k.startswith(prefixes)}
+    """Only what the CLI needs to find itself, its login and the network: the
+    basics plus the variables with one of its own `prefixes`. RKA_MEMORY_DISABLE
+    stops rka-memory's own hooks, or mining one session would log another."""
+    env = {k: v for k, v in os.environ.items() if k in ENV_PASSTHROUGH or k in ENV_NETWORK or k.startswith(prefixes)}
     env["RKA_MEMORY_DISABLE"] = "1"
     return env
 
@@ -75,6 +78,27 @@ def run_cli(
 
 
 CLAUDE_MODEL = "haiku"
+# Where Claude Code's login is when it runs on another cloud's models: all of
+# AWS's variables, and Google's by name, since GOOGLE_API_KEY is another
+# product's key. Each set is passed only when its switch is on.
+BEDROCK_ENV = ("AWS_",)
+VERTEX_ENV = (
+    "GOOGLE_APPLICATION_CREDENTIALS",
+    "GOOGLE_CLOUD_PROJECT",
+    "GCLOUD_PROJECT",
+    "CLOUDSDK_CONFIG",
+    "CLOUD_ML_REGION",
+    "VERTEX_REGION_",
+)
+
+
+def _on(switch: str) -> bool:
+    return os.environ.get(switch, "").strip().lower() not in ("", "0", "false", "no", "off")
+
+
+def claude_env() -> dict[str, str]:
+    cloud = (BEDROCK_ENV if _on("CLAUDE_CODE_USE_BEDROCK") else ()) + (VERTEX_ENV if _on("CLAUDE_CODE_USE_VERTEX") else ())
+    return miner_env("ANTHROPIC_", "CLAUDE_", *cloud)
 
 
 def claude_command(cfg: Config) -> list[str]:
@@ -92,8 +116,7 @@ def claude_command(cfg: Config) -> list[str]:
 
 def claude_cli(cfg: Config) -> Backend:
     def run(prompt: str) -> Completion:
-        env = miner_env("ANTHROPIC_", "CLAUDE_")
-        proc, elapsed = run_cli("claude", claude_command(cfg), prompt, env, cfg.miner_timeout_seconds)
+        proc, elapsed = run_cli("claude", claude_command(cfg), prompt, claude_env(), cfg.miner_timeout_seconds)
         if proc.returncode != 0 and not proc.stdout.strip():
             raise BackendError(f"claude CLI exited {proc.returncode}: {proc.stderr.strip()[:300]}")
         return parse_cli_output(proc.stdout, elapsed)
