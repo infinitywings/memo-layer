@@ -157,6 +157,33 @@ def _spawn_catchup(memory: Memory, world: World, session_id: str) -> None:
         spawn([_cli("mine", s.id) for s in due[:CATCHUP_MINES]], memory.cfg.ledger_dir / "background.log")
 
 
+def _detected(memory: Memory, payload: Mapping[str, Any]) -> State:
+    model = _payload_model(payload) or adapter.transcript_model(adapter.read_transcript(payload.get("transcript_path")))
+    return state_mod.detect(Path(payload.get("cwd") or os.getcwd()), memory.cfg, model)
+
+
+def _late_start(memory: Memory, payload: Mapping[str, Any], world: World | None = None) -> None:
+    """Log the start of a session that no hook saw begin: the plugin came
+    while it ran, or its first hook was stopped. Without one its project is
+    unknown, so its rules would hold in every project and its work would get
+    no check. What the agent did before is unknown too, so nothing is taken
+    as the session's beginning: the tests are not hashed, and their results
+    in it are weak (`evidence.modified_sessions`), and no file that changed
+    is credited to the user. Without `world` the state kept at the start
+    answers for it, so that a tool call need not read the log."""
+    sid = adapter.session_id(payload)
+    if world is None and _state_file(memory, sid).is_file():
+        return
+    if (world or memory.world()).session(sid).started is not None:
+        return
+    state = _detected(memory, payload)
+    start = adapter.session_start_event({**payload, "source": "late"}, state, state.model_id)
+    memory.append(start)
+    _remember_state(memory, sid, state)
+    if world is not None:
+        world.apply(start)
+
+
 def on_session_start(memory: Memory, payload: Mapping[str, Any]) -> Output:
     sid = adapter.session_id(payload)
     _await_checks(memory, payload)
@@ -165,18 +192,17 @@ def on_session_start(memory: Memory, payload: Mapping[str, Any]) -> Output:
     if known is not None and known.started is not None:
         state, changes = known.state, []
     else:
-        model = _payload_model(payload) or adapter.transcript_model(
-            adapter.read_transcript(payload.get("transcript_path"))
-        )
-        state = state_mod.detect(Path(payload.get("cwd") or os.getcwd()), memory.cfg, model)
+        state = _detected(memory, payload)
         changes = signals.detect_file_changes(world, sid, state, memory.cfg)
     memory.append(adapter.session_start_event(payload, state, state.model_id), *changes)
     _remember_state(memory, sid, state)
     _start_checks(memory, sid, state)
-    if not memory.cfg.mistakes:
-        memory.gate(session_id=sid)
+    moves = [] if memory.cfg.mistakes else memory.gate(session_id=sid)
     packet = memory.deliver(sid, state, channel="session_start")
-    if memory.cfg.hooks_background == "spawn":
+    for move in moves:
+        world.apply(move)
+    memory.troubles = health.in_log(memory, world, state.project)
+    if memory.cfg.hooks_background == "spawn" and not memory.cfg.mistakes:
         _spawn_catchup(memory, world, sid)
     text = packet.render()
     if text:
@@ -232,8 +258,9 @@ def _end_check(memory: Memory, session_id: str, before: Any) -> Event | None:
 def _isolation_check(memory: Memory, session_id: str, end: Event, still_its: Callable[[], bool] | None = None) -> Event:
     state = memory.session_state(session_id)
     return runner_checks.isolation_event(
-        Path(state.project or "."), memory.cfg, session_id, state, end.payload["added"], derived_id("ev", "isolation", session_id),
-        still_its,
+        Path(state.project or "."), memory.cfg, session_id, state, end.payload["added"],
+        # One result for each end that owes one: with an id for the session, a resumed session's second would be dropped.
+        derived_id("ev", "isolation", session_id, end.id), still_its,
     )
 
 
@@ -475,6 +502,7 @@ def on_user_prompt_submit(memory: Memory, payload: Mapping[str, Any]) -> Output:
     if typed and signals.RKM_COMMAND.match(prompt):
         return _rkm_command(memory, sid, prompt)
     world = memory.world()
+    _late_start(memory, payload, world)
     session = world.session(sid)
     first = not any(ev.kind is Kind.USER_MSG for ev in session.events)
     msg = adapter.user_msg_event(payload, memory.cfg, session.state.hash(), author)
@@ -527,6 +555,7 @@ def _tracked_file(memory: Memory, session_id: str) -> Path:
 
 def _on_tool(memory: Memory, payload: Mapping[str, Any], *, failed: bool) -> Output:
     use = adapter.ToolUse.parse(payload, failed=failed)
+    _late_start(memory, payload)
     stash = _pending(memory, use.session_id) / f"{_safe(use.tool_use_id)}.json" if use.tool_use_id else None
     pre = _read_json(stash) if stash else None
     path = adapter.written_path(use.tool, use.tool_input, payload.get("cwd"))
@@ -736,7 +765,7 @@ def on_session_end(memory: Memory, payload: Mapping[str, Any]) -> Output:
     outcome = _outcome_check(memory, sid)
     memory.append(*outcome, *_check_record(memory, sid, outcome), *_setup_record(memory, sid), adapter.session_end_event(payload, usage))
     shutil.rmtree(_pending(memory, sid), ignore_errors=True)
-    if memory.cfg.hooks_background == "inline":
+    if memory.cfg.hooks_background == "inline" and not memory.cfg.mistakes:
         _mine_inline(memory, sid, _syncs(memory))
     _keep_notepad(memory, sid)
     return None
@@ -861,7 +890,8 @@ def _end_and_hand_over(memory: Memory, session_id: str, ended: Event) -> None:
     work.parent.mkdir(parents=True, exist_ok=True)
     os.rename(pending, work)
     commands = [_cli("finish", work.name), _cli("mine", session_id)] + ([_cli("sync")] if _syncs(memory) else [])
-    spawn(commands, memory.cfg.ledger_dir / "background.log")
+    # With a mistake in the config nothing is mined or synced (`config.load_tolerant`); the user's check still runs.
+    spawn(commands[:1] if memory.cfg.mistakes else commands, memory.cfg.ledger_dir / "background.log")
 
 
 def finish_session(memory: Memory, name: str) -> None:
@@ -924,7 +954,10 @@ def _ended_again(memory: Memory, ending: _Ending) -> bool:
 
 def _keep_notepad(memory: Memory, session_id: str) -> None:
     """In E2's `notepad` arm (docs/E2.md Section 3) the curator rewrites the
-    notes once the user's check has run; a failed call is in its log."""
+    notes once the user's check has run; a failed call is in its log. Not with
+    a mistake in the config, which may be in the backend's own settings."""
+    if memory.cfg.mistakes:
+        return
     world = memory.world()
     arms = {d.arm for d in world.deliveries if d.event.session_id == session_id and d.channel == "session_start"}
     if arms == {"notepad"}:
@@ -967,7 +1000,7 @@ HANDLERS: dict[str, Callable[[Memory, Mapping[str, Any]], Output]] = {
 }
 
 
-def _log_error(log_dir: Path, event_name: str, raw_stdin: str) -> None:
+def log_error(log_dir: Path, event_name: str, raw_stdin: str) -> None:
     try:
         log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         with open_private(log_dir / health.HOOK_ERRORS) as fh:
@@ -992,7 +1025,7 @@ def _parse(raw_stdin: str) -> dict[str, Any]:
 def main(event_name: str, raw_stdin: str, agent: str = "claude_code") -> int:
     if os.environ.get(DISABLE_ENV) == "1":
         return 0
-    cfg, output, failed = None, None, None
+    cfg, output, failed, found = None, None, None, {}
     log_dir = Path(os.environ.get("RKA_MEMORY_DIR", "~/.rka-memory")).expanduser()
     try:
         # A mistake in the user's config must not turn the recording and the
@@ -1010,13 +1043,13 @@ def main(event_name: str, raw_stdin: str, agent: str = "claude_code") -> int:
         # One reply per hook call: an apply_patch that maps to several edits
         # answers with the first that has something to say (a denial).
         replies = [handler(memory, body) for name, body in calls if (handler := HANDLERS.get(name))]
-        output = next((r for r in replies if r), None)
+        output, found = next((r for r in replies if r), None), memory.troubles
     except Exception as err:
-        _log_error(log_dir, event_name, raw_stdin)
+        log_error(log_dir, event_name, raw_stdin)
         failed = health.named(err)
     if event_name == "SessionStart":
         # Outside the handler: a hook that fails, on a full disk say, still tells the user.
-        said = health.notice(log_dir, cfg, failed)
+        said = health.notice(log_dir, cfg, failed, found=found)
         if said:
             output = {**(output or {}), "systemMessage": said}
     if output:

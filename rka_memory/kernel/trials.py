@@ -39,6 +39,7 @@ from typing import Iterable
 
 from rka_memory.config import Config
 from rka_memory.domain import Event, FieldConstraint, Kind, RecordKind
+from rka_memory.kernel.evidence import reruns_owed
 from rka_memory.world import RecordState, Session, World
 
 PRESCRIPTIVE = frozenset({RecordKind.PROCEDURE, RecordKind.CONSTRAINT, RecordKind.PREFERENCE, RecordKind.DECISION})
@@ -249,19 +250,13 @@ def _judged(session: Session) -> bool:
 
 def _owed(session: Session) -> Event | None:
     """The mark of a check that was due in the session and never logged a
-    result: the user's outcome check, or the isolation re-run beside it. A
-    session logs one isolation result however often it is resumed, so a later
-    mark is not owed (`evidence.modified_sessions` reads it the same way)."""
-    outcome = rerun = None
-    checks = [e for e in session.events if e.kind is Kind.CHECK]
-    for e in checks:
-        if e.payload.get("check") == "outcome":
+    result: the user's outcome check, or an isolation re-run beside it, of
+    which a resumed session owes one for each end (`evidence.reruns_owed`)."""
+    outcome = None
+    for e in session.events:
+        if e.kind is Kind.CHECK and e.payload.get("check") == "outcome":
             outcome = None if "passed" in e.payload else e
-        elif e.payload.get("isolation") == "due":
-            rerun = rerun or e
-    if any(e.payload.get("on") == "isolation" for e in checks):
-        rerun = None
-    return outcome or rerun
+    return outcome or next(iter(reruns_owed(session)), None)
 
 
 def _finished(world: World, session_ids: Iterable[str]) -> list[tuple[int, Session]]:

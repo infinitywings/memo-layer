@@ -50,6 +50,7 @@ from rka_memory.domain import (
     OUTCOME_CHECK,
     SCOPE_FIELDS,
     Actor,
+    Event,
     Integrity,
     Kind,
     Polarity,
@@ -63,7 +64,8 @@ from rka_memory.domain import (
 )
 from rka_memory import pins
 from rka_memory.kernel.evidence import affirmation, counted, statement
-from rka_memory.kernel.labels import Labels, valid
+from rka_memory.kernel.labels import DELIVERABLE, Labels, valid
+from rka_memory.miner.dedup import in_users_words
 from rka_memory.skills.gate import skill_name
 from rka_memory.world import RecordState, World
 
@@ -82,6 +84,9 @@ SOURCED_HEADER = (
     "which note, by its id, changed what you do. If one is wrong, tell the user, who can type `rkm reject <id> <reason>`."
 )
 NEWER_RULE = "(Where two rules above that the user said disagree, follow the one listed later: it is the newer.)"
+# In a later packet of a session, whose first one the agent has in its context already.
+SAID_IN_ORDER = "(Counting the rules shown earlier in this session, the user said them in this order, the newest last: {}. Where two disagree, follow the newer.)"
+NO_LONGER = "(No longer in force, though shown earlier in this session: {}. Do not follow {}.)"
 AMENDMENTS = "### Amendments to the records above"
 UNVALIDATED = "### Not yet validated"
 TRIAL = "### Being tested"
@@ -282,6 +287,9 @@ class View:
     notes: str = ""
     # The runner's sentences for the pinned tests the project's last check failed (docs/DESIGN_V4.md 5a).
     status: tuple[str, ...] = ()
+    # What the packet changes about the ones the session got before (`since_shown`).
+    in_order: tuple[str, ...] = ()
+    fallen: tuple[str, ...] = ()
 
     @property
     def lines(self) -> tuple[Line, ...]:
@@ -298,7 +306,7 @@ class View:
     def _text(self) -> str:
         if self.notes:
             return self.notes
-        return "\n\n".join(block for block in (self._status, self._records) if block)
+        return "\n\n".join(block for block in (self._status, self._records, self._changes) if block)
 
     @property
     def _status(self) -> str:
@@ -309,6 +317,12 @@ class View:
         return "\n".join([STATUS_HEADER, *(f"- {said}" for said in shown), *more])
 
     @property
+    def _changes(self) -> str:
+        order = [SAID_IN_ORDER.format(", ".join(map(flatten, self.in_order)))] if self.in_order else []
+        gone = [NO_LONGER.format(", ".join(map(flatten, self.fallen)), "it" if len(self.fallen) == 1 else "them")] if self.fallen else []
+        return "\n".join(order + gone)
+
+    @property
     def _records(self) -> str:
         if not self.lines:
             return ""
@@ -316,7 +330,7 @@ class View:
             parts = [SOURCED_HEADER, *(line.render() for line in self.core)]
             rest = [line.render() for line in self.lines[len(self.core) :]]
             # Only validated rules are ranked: what is on trial is listed below, whenever the user said it.
-            if sum(line.stated for line in self.core) > 1:
+            if sum(line.stated for line in self.core) > 1 and not self.in_order:
                 parts += ["", NEWER_RULE, *([""] if rest else [])]
             parts += rest
             if self.omitted:
@@ -353,17 +367,27 @@ class View:
         }
 
 
+def last_check(world: World, project: str | None) -> Event | None:
+    """The word on the project's last session that owed the user's check: its
+    verdict, or its due mark while there is none. Checks run after their
+    session has ended, so one session's verdict can be logged when a later
+    session has ended too, and says nothing about what that one left."""
+    checks = [c for c in world.checks if c.payload.get("check") == "outcome" and world.state_of(c).project == project]
+    # A check that gave no result says why, and marks no end of a session.
+    ends = [c for c in checks if c.payload.get("status") == "due" and "error" not in c.payload] or checks
+    return next((c for c in reversed(checks) if c.session_id == ends[-1].session_id), None)
+
+
 def status(world: World, cfg: Config, state: State) -> tuple[str, ...]:
     """The runner's sentences for the pinned tests that the project's last
     outcome check reported failed, while that is still the state of things:
-    the check is the project's latest, it failed, and each test's file is
-    pinned today with the content the check ran. A check that passes, or the
-    user pinning the file changed, ends it. Nothing here is a record's rung:
-    the words are a pinned test's name and literal, and the event is the
-    runner's own check (docs/E8.md)."""
+    the check is that of the project's last session, it failed, and each
+    test's file is pinned today with the content the check ran. A check that
+    passes, or the user pinning the file changed, ends it. Nothing here is a
+    record's rung: the words are a pinned test's name and literal, and the
+    event is the runner's own check (docs/E8.md)."""
     pin = world.pins.get(state.project or "")
-    last = next((c for c in reversed(world.checks)
-                 if c.payload.get("check") == "outcome" and world.state_of(c).project == state.project), None)
+    last = last_check(world, state.project)
     # One that is due and has not reported says nothing, and neither does the one before it.
     if pin is None or last is None or last.payload.get("passed") is not False or not last.payload.get("pin"):
         return ()
@@ -399,6 +423,52 @@ def superseded(world: World, labels: Labels, cfg: Config, state: State | None = 
         if labels.by_id[old.id].affirmed and labels.by_id[new.id].trial == "positive":
             continue
         out.add(old.id)
+    return out
+
+
+def since_shown(view: View, world: World, labels: Labels, cfg: Config, state: State, session_id: str) -> View:
+    """A later packet of a session, with what it changes about the records
+    the session was shown before: the order in which the user said its rules,
+    when this packet adds one, because the agent cannot see it from two
+    packets that hold one rule each; and the records that were in force when
+    shown and no longer are. What was shown untested, on trial say, is named
+    only once the user or a newer record has withdrawn it."""
+    shown = {rid: d.event.id for d in world.deliveries if d.event.session_id == session_id for rid in d.record_ids if rid in world.records}
+    if not shown or view.arm in ("none", "notepad"):
+        return view
+    hidden = superseded(world, labels, cfg, state)
+
+    def was_in_force(rec: RecordState) -> bool:
+        return next((m.to_rung for m in reversed(rec.history) if world.before(m.event_id, shown[rec.id])), None) in DELIVERABLE
+
+    fallen, standing = [], []
+    for rec in (world.records[rid] for rid in shown):
+        lab = labels.by_id[rec.id]
+        if lab.valid and rec.id not in hidden:
+            standing.append(rec)
+        elif lab.withdrawn or rec.id in hidden or was_in_force(rec):
+            fallen.append(rec.id)
+    here = [world.records[line.record_id] for line in view.core if line.stated]
+    before = [r for r in standing if r.id not in view.record_ids and stated(r, world, cfg)]
+    rules = sorted([*before, *here], key=lambda r: last_said(r, world, cfg)) if view.sourced and before and here else []
+    return replace(view, in_order=tuple(r.id for r in rules), fallen=tuple(fallen))
+
+
+def unsettled(world: World, labels: Labels, cfg: Config) -> list[str]:
+    """Records in the user's own quoted words that are not in force and that
+    the user has not ruled against, whatever the reason: words next to them
+    that the config does not know as standing, a sentence that turns the
+    quote round, words the agent had said first. No packet can say so, so
+    the user has to be told elsewhere."""
+    hidden = superseded(world, labels, cfg)
+    out = []
+    for rec in world.records.values():
+        lab = labels.by_id[rec.id]
+        if lab.valid or not in_users_words(rec, world):
+            continue
+        ruled = lab.withdrawn or world.replaced_by(rec.id) or any(world.events[e].actor is Actor.USER for e in lab.counters)
+        if not ruled and rec.id not in hidden and not any(labels.by_id[o].valid for o in world.wordings(rec.id)):
+            out.append(rec.id)
     return out
 
 

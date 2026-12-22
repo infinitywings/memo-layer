@@ -51,7 +51,7 @@ These run in a terminal. The first three refuse to run without one, so an agent'
 | `rka-memory rkm ...` | Any of the typed commands above |
 | `rka-memory tests pin [paths]` | Marks tests you wrote as your check |
 | `rka-memory tests status` | Shows the pin, files that differ from it, and how the last check ended |
-| `rka-memory status` | Every record and its level |
+| `rka-memory status` | Every record and its level, and which rules you stated are not in force |
 | `rka-memory explain <id>` | A record's evidence, level history, relations and deliveries |
 | `rka-memory packet --cwd .` | What a session here would start with |
 | `rka-memory graph` | The log as typed nodes and edges in JSON. `--record <id>` shows one record's neighbourhood. `--trace` checks that every delivered record traces to evidence linked before the delivery, and exits 1 if one does not |
@@ -122,6 +122,8 @@ core:
 ```
 
 A key written with the dot is ignored without an error, and so is the first of two sections with the same name. Run `rka-memory doctor` after each change: it names a mistake by its key. While the file has one, the hooks record sessions, keep the guard on and run your own check if its settings parse, but give no notes and mine nothing, and the next session start says so.
+
+A session start also tells you, in one line, when a hook or the miner failed, when your check could not run, and when a rule you stated is not in force. A rule can stay out of force because its sentence holds a negation or is a question, because no standing phrase stands next to it, or because the agent had said the same words first. `rka-memory explain <id>` gives the reason, and `rkm confirm <id>` puts the rule in force.
 
 **What a session gets.** `packet.budget_tokens` caps the notes (1,200 by default). `packet.arms: [gated, none]` alternates days with and without memory, so that `rka-memory metrics` can compare them. The default gives memory every day.
 

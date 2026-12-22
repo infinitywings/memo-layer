@@ -774,15 +774,15 @@ def test_a_refused_rule_is_kept_as_a_note_that_says_why(memory):
     assert memory.explain(list(memory.world().records)[1])["reason"] == "not confirmed: the user's sentence negates the standing phrase"
 
 
-def test_doctor_counts_the_users_words_that_confirm_nothing(memory):
+def test_doctor_counts_the_rules_the_user_stated_that_are_not_in_force(memory):
     text, quote, marker = INVERTED[0]
     lg = Ledger()
     talk(memory, lg, "s1", f"From now on, {Q_CUT}.", rule(Q_CUT))
-    assert not any("confirm no rule" in line for line in doctor.report(memory))
+    assert not any("not in force" in line for line in doctor.report(memory))
     talk(memory, lg, "s2", text, rule(quote, marker))
     rid = list(memory.world().records)[1]
-    (line,) = [line for line in doctor.report(memory) if "confirm no rule" in line]
-    assert line == f"quotes of the user's words that confirm no rule: 1, the latest {rid}; `rka-memory explain <id>` says why"
+    (line,) = [line for line in doctor.report(memory) if "not in force" in line]
+    assert line == f"rules the user stated that are not in force: 1, the latest {rid}; `rka-memory status` typed by the user lists them"
 
 
 def test_the_miner_is_not_told_that_the_user_stated_a_refused_rule(memory):

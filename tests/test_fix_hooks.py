@@ -291,8 +291,8 @@ def test_a_config_mistake_leaves_the_guard_and_the_recording_on(fire, ledger_dir
     fire("SessionEnd", reason="exit")
     assert errors(ledger_dir) == ""
     assert {e.kind for e in events(ledger_dir)} >= {Kind.SESSION_START, Kind.USER_MSG, Kind.TOOL_CALL, Kind.SESSION_END}
-    # Mining waits: the key that did not parse may be the one that turns it off.
-    assert spawned == []
+    # Mining waits: the key that did not parse may be the one that turns it off. The user's own check does not.
+    assert [[command[-2] for command in commands] for commands in spawned] == [["finish"]]
     assert cli.main(["doctor"]) == 0
     printed = capsys.readouterr().out
     assert [said in line for line in printed.splitlines() if "MISTAKE" in line] == [True]
@@ -306,7 +306,7 @@ def test_what_parses_beside_a_mistake_is_used_and_a_limit_that_does_not_lets_not
     config.write_text("prompts:\n  author: app\nledger:\n  dir: ~/elsewhere\nscope:\n  fields: [project, user_contxt]\n")
     cfg = config_mod.load_tolerant()
     assert cfg.mistakes == ("scope.fields has unknown fields: ['user_contxt']",)
-    assert (cfg.prompts_author, cfg.arms, cfg.hooks_background, cfg.hooks_guard) == ("app", ("none",), "off", True)
+    assert (cfg.prompts_author, cfg.arms, cfg.hooks_background, cfg.hooks_guard) == ("app", ("none",), "spawn", True)
     # Who writes the prompts did not parse: no prompt may count as the user's words.
     for text in ("prompts:\n  author: usr\n", "prompts:\n  author: app\n   x: 1\n", "prompts:\nauthor: app\n", "prompts: [\n", b"\xff",
                  "base: &b\n  prompts: {author: app}\n<<: *b\nminer: [\n"):
