@@ -93,49 +93,89 @@ class _Word(NamedTuple):
     start: int
     end: int
     text: str
+    kind: str = "word"  # or "to", where a redirection points, or "heredoc", the lines it feeds the command
 
 
 class _Unclear(ValueError):
     """The scanner does not follow this line, so nothing in it is excused."""
 
 
-# The message form agents use: a quoted heredoc printed by cat, which runs nothing.
-_HEREDOC = re.compile(r"\$\(cat <<(-?)(['\"]?)(\w+)\2[ \t]*\n")
-# A `case` pattern closes a parenthesis nobody opened; the others can make `git` mean something else.
-_REDEFINES = frozenset({"alias", "case", "function"})
 _OPERATOR = re.compile(r"\|\||&&|\|&|[;&|\n]")
+_REDIRECT = re.compile(r"&>>?|<>|<&|>>|>&|>\||[<>]")
+_HEREDOC = re.compile(r"<<(-?)[ \t]*(?:(['\"])([\w.-]+)\2|(\\?)(\w+))(?=[\s;&|)]|$)")
+# A variable; in quotes, perhaps with a plain default. Not `$_`, the last word of the command before, whatever that did with it.
+_VARIABLE = re.compile(r"\$(?!_(?!\w)|\{_\W)(?:\w|\{\w+\})")
+_WITH_DEFAULT = re.compile(r"\$\{(?!_\W)\w+:?[-+=?%#/](?:[^{}'\"`\\()$]|\$(?!_(?!\w)))*\}")
+_RUNS_LATER = re.compile(r"`|\$\(|\$\{?_(?!\w)|\\\n")
+PIPES = frozenset({"|", "|&"})
+# What may stand before a command.
+_OPENERS = frozenset({"!", "do", "elif", "else", "if", "then", "time", "until", "while", "{"})
+_ASSIGNED = re.compile(r"\w+\+?=")
+# These run their words later, give a name another meaning, or close a parenthesis nobody opened.
+_REFUSED = frozenset({"alias", "case", "eval", "function", "trap"})
+_SHELLS = frozenset({"sh", "bash", "dash", "ksh", "zsh"})
+# What may read a pipe: it does not run what it reads.
+_READERS = frozenset({"cat", "cut", "grep", "head", "jq", "sort", "tail", "tee", "tr", "uniq", "wc"})
 
 
-def _heredoc(line: str, i: int) -> tuple[str, int] | None:
-    """The text of `$(cat <<'X' ... X)` at `i` and where it ends."""
-    opened = _HEREDOC.match(line, i)
-    if opened is None:
-        return None
-    at = opened.end()
+def _heredoc_end(line: str, i: int, mark: re.Match[str]) -> int:
+    """Where the lines a heredoc feeds its command end; its last line is the word in `mark`."""
+    at = i
     while at < len(line):
         end = line.find("\n", at)
         end = len(line) if end < 0 else end
         row = line[at:end]
-        if (row.lstrip("\t") if opened[1] else row) == opened[3]:
-            closed = re.compile(r"\s*\)").match(line, end)
-            text = line[opened.end():at]
-            if closed is None or (not opened[2] and ("`" in text or "$(" in text)):
-                raise _Unclear
-            return text.rstrip("\n"), closed.end()
+        row, word = row.lstrip("\t") if mark[1] else row, mark[3] or mark[5]
+        if row != word and row.startswith(word) and ")" in row:
+            raise _Unclear  # inside `$(`, bash takes this for the end and zsh does not
+        if row == word:
+            if not (mark[2] or mark[4]) and _RUNS_LATER.search(line, i, at):
+                raise _Unclear  # the shell reads into an unquoted one
+            return at
         at = end + 1
     raise _Unclear
+
+
+def _printed(commands: list[list[_Word]]) -> str | None:
+    """The text of `cat <<'X'`, the way agents write a long message, which runs nothing."""
+    said = [words for words in commands if words]
+    if len(said) == 1 and [(w.kind, w.text) for w in said[0][:1]] == [("word", "cat")] and [w.kind for w in said[0][1:]] == ["heredoc"]:
+        return said[0][1].text.rstrip("\n")
+    return None
+
+
+def _command(words: list[_Word], assigned: re.Pattern[str] = _ASSIGNED) -> list[_Word]:
+    """The program and its arguments, without redirections and what may stand
+    before a command, such as `if` or a variable that matches `assigned`."""
+    out = [w for w in words if w.kind == "word"]
+    while out and (out[0].text in _OPENERS or assigned.match(out[0].text)):
+        out = out[1:]
+    return out
 
 
 def _scan(line: str, i: int = 0, closing: str = "") -> tuple[list[list[_Word]], list[str], list[tuple[int, int]], int]:
     """A shell line as its simple commands, each a list of words without their
     quotes; the operator after each; where substitutions are; and where the
     scan stopped (at `closing`). Raises _Unclear on what it does not follow,
-    such as backticks, subshells and other heredocs."""
+    such as backticks, arithmetic and process substitution."""
     commands: list[list[_Word]] = [[]]
     operators: list[str] = []
     inner: list[tuple[int, int]] = []
+    fed: list[tuple[list[_Word], re.Match[str]]] = []  # heredocs whose lines come after this one
     start: int | None = None
-    text = quote = ""
+    text, quote, kind = "", "", "word"
+
+    def finish() -> None:
+        nonlocal start, text, kind
+        if start is not None:
+            commands[-1].append(_Word(start, i, text, kind))
+            start, text, kind = None, "", "word"
+            first = _command(commands[-1])
+            if len(first) == 1 and first[0].text in _REFUSED:
+                raise _Unclear
+        elif kind == "to":
+            raise _Unclear
+
     while i < len(line):
         c, following = line[i], line[i + 1 : i + 2]
         if quote == "'" and c != "'":
@@ -149,96 +189,155 @@ def _scan(line: str, i: int = 0, closing: str = "") -> tuple[list[list[_Word]], 
                 start = i if start is None else start
                 text += following if not quote or following in '$`"\\' else c + following
             i += 1
-        elif c == "`" or (c == "$" and following == "'" and not quote) or line.startswith("$((", i):
+        elif c == "`" or line.startswith("$((", i):
             raise _Unclear
         elif c == "$" and following == "(":
             start = i if start is None else start
-            literal = _heredoc(line, i) if quote else None  # unquoted, the shell splits it into words
-            if literal is not None:
-                text, i = text + literal[0], literal[1]
-            else:
-                end = _scan(line, i + 2, ")")[3]
+            said, _, _, end = _scan(line, i + 2, ")")
+            if fed and "\n" in line[i:end]:
+                raise _Unclear
+            literal = _printed(said) if quote else None  # unquoted, the shell splits it into words
+            if literal is None:
                 inner.append((i, end))
-                i = end
+            text, i = text + (literal or ""), end
+            continue
+        elif c == "$" and (following in ("_", "{", "\\") or (following == "'" and not quote)):
+            found = _VARIABLE.match(line, i) or (_WITH_DEFAULT.match(line, i) if quote else None)
+            if found is None:
+                raise _Unclear
+            start = i if start is None else start
+            text, i = text + found[0], found.end()
             continue
         elif quote:
             text += c
         elif c in "'\"":
             start, quote = i if start is None else start, c
+        elif c in "<>" or line.startswith("&>", i):
+            if following == "(" or line.startswith("<<<", i):
+                raise _Unclear
+            if start is not None and line[start:i].isdigit():
+                start, text = None, ""  # which of the command's streams goes there
+            finish()
+            heredoc = _HEREDOC.match(line, i)
+            if heredoc is not None:
+                fed.append((commands[-1], heredoc))
+                i = heredoc.end()
+                continue
+            if line.startswith("<<", i):
+                raise _Unclear
+            i, kind = _REDIRECT.match(line, i).end(), "to"
+            continue
+        elif c in " \t" and start is None:
+            pass
         elif c == closing or c in " \t" or _OPERATOR.match(line, i):
-            if start is not None:
-                commands[-1].append(_Word(start, i, text))
-                if text in _REDEFINES:
-                    raise _Unclear
-                start, text = None, ""
+            finish()
             if c == closing:
+                if fed:
+                    raise _Unclear
                 return commands, [*operators, ""], inner, i + 1
             if c not in " \t":
                 operator = _OPERATOR.match(line, i)[0]
                 operators.append(operator)
                 commands.append([])
                 i += len(operator)
+                for words, mark in fed if c == "\n" else ():
+                    end = _heredoc_end(line, i, mark)
+                    words.append(_Word(i, end, line[i:end], "heredoc"))
+                    after = line.find("\n", end)
+                    i = len(line) if after < 0 else after + 1
+                fed = [] if c == "\n" else fed
                 continue
         elif c == "#" and start is None:
             i = line.find("\n", i) if "\n" in line[i:] else len(line)
             continue
-        elif c in "()" or (c in "<>" and (following == "(" or line.startswith("<<", i))):
+        elif c == "(" and following != "(" and start is None and kind == "word" and not _command(commands[-1]):
+            if operators and operators[-1] in PIPES or any(w.kind != "word" for w in commands[-1]) or fed:
+                raise _Unclear
+            grouped, between, substituted, end = _scan(line, i + 1, ")")
+            commands[-1:] = [commands[-1] + grouped[0], *grouped[1:], [_Word(end - 1, end, ")")]]
+            operators += [*between[:-1], ";"]
+            inner += substituted
+            i = end
+            continue
+        elif c in "()":
             raise _Unclear
         else:
             start = i if start is None else start
             text += c
+        if quote and line[i] == "\n" and fed:
+            raise _Unclear
         i += 1
-    if quote or closing:
+    if quote or closing or fed:
         raise _Unclear
-    if start is not None:
-        commands[-1].append(_Word(start, i, text))
+    finish()
     return commands, [*operators, ""], inner, i
 
 
-def _message_words(words: list[_Word]) -> list[_Word]:
-    """The message texts of a `git commit`, and no other argument: `-F` reads a file."""
+_GIT = re.compile(r"(?:(?:/usr(?:/local)?|/opt/homebrew)?/bin/)?git")
+_FOR_GIT = re.compile(r"(?:GIT_(?:AUTHOR|COMMITTER)_(?:NAME|EMAIL|DATE)|HUSKY|SKIP)=")
+_TAKES_MESSAGE = frozenset({"commit", "merge", "notes", "stash", "tag"})
+
+
+def _messages(line: str, words: list[_Word]) -> list[_Word]:
+    """The message texts of a git command, and no other argument: `-F` reads a
+    file, unless it is `-`. A message must be quoted, or the shell may still
+    make something else of it."""
+    said = _command(words, _FOR_GIT)
+    if not said or not _GIT.fullmatch(said[0].text):
+        return []
+    at = 1
+    while at < len(said) and said[at].text in ("-C", "-c", "--no-pager"):
+        at += 1 if said[at].text == "--no-pager" else 2
+    if at >= len(said) or said[at].text not in _TAKES_MESSAGE:
+        return []
     out = []
-    for flag, value in zip(words, [*words[1:], None]):
+    for flag, value in zip(said[at + 1 :], [*said[at + 2 :], None]):
         if re.fullmatch(r"-[aeinopqsvz]*m|--message", flag.text):
-            out += [value] if value else []
-        elif re.match(r"--message=|-a?m.", flag.text, re.DOTALL):
+            out += [value] if value and line[value.start] in "'\"" else []
+        elif re.match(r"(?:--message=|-[aeinopqsvz]*m)['\"]", line[flag.start : flag.end]):
             out.append(flag)
+        elif re.fullmatch(r"-[aeinopqsvz]*F-|--file=-", flag.text) or (
+            re.fullmatch(r"-[aeinopqsvz]*F|--file", flag.text) and value and value.text == "-"
+        ):
+            out += [w for w in words if w.kind == "heredoc"]
     return out
-
-
-# What may read the output of a commit or a grep and not run it.
-_READERS = frozenset({"cat", "grep", "head", "tail", "wc"})
 
 
 def _mentions(command: str) -> tuple[list[_Word], list[_Word]]:
     """Words of a shell line that name the memory and do nothing with it:
-    (commit messages, words that are fine to hold the CLI's name)."""
+    (commit messages, words that are fine to hold the CLI's name). None when
+    some command of the line runs what another printed or a variable holds,
+    because that can be the message or the match."""
     try:
         commands, operators, inner, _ = _scan(command)
     except (_Unclear, RecursionError):
         return [], []
+
+    def substituted(w: _Word) -> bool:
+        return any(a < w.end and w.start < b for a, b in inner)
+
     messages: list[_Word] = []
     names: list[_Word] = []
-    for at, words in enumerate(commands):
-        argv = [w.text for w in words]
-        end = at
-        while operators[end] in ("|", "|&") and commands[end + 1] and commands[end + 1][0].text in _READERS:
-            end += 1
-        read_only = operators[end] not in ("|", "|&")
-        verb = 1
-        while argv[:1] == ["git"] and argv[verb : verb + 1] in (["-C"], ["-c"]):
-            verb += 2
-        if argv[:1] == ["git"] and argv[verb : verb + 1] == ["commit"] and read_only:
-            messages += _message_words(words[verb + 1 :])
-        elif argv[:1] in (["grep"], ["egrep"], ["fgrep"]) and read_only:
-            names += words[1:]
+    for before, words in zip(["", *operators], commands):
+        said = _command(words)
+        argv = [w.text for w in said]
+        raw = [command[w.start : w.end] for w in words]
+        if (
+            (before in PIPES and not (words and words[0].text in _READERS))
+            or (said and (substituted(said[0]) or re.fullmatch(r"\"?\$\{?\w+\}?\"?", command[said[0].start : said[0].end])))
+            or (any(name.rsplit("/", 1)[-1] in _SHELLS for name in argv) and any(w.kind == "heredoc" or "$" in r for w, r in zip(words, raw)))
+        ):
+            return [], []
+        messages += _messages(command, words)
+        if argv[:1] in (["grep"], ["egrep"], ["fgrep"]):
+            names += said[1:]
         elif argv == ["codex", "mcp", "remove", "rka-memory"]:
-            names.append(words[3])
+            names.append(said[3])
         elif argv[:5] == ["codex", "mcp", "add", "rka-memory", "--"] and argv[6:] == ["mcp"] and _is_cli(argv[5]):
-            names += [words[3], words[5]]
+            names += [said[3], said[5]]
         elif argv and _is_cli(argv[0]) and argv[1:2] and argv[1] in ALLOWED:
-            names.append(words[0])
-    return tuple([w for w in found if not any(a < w.end and w.start < b for a, b in inner)] for found in (messages, names))
+            names.append(said[0])
+    return [w for w in messages if not substituted(w)], [w for w in names if not substituted(w)]
 
 
 def _is_cli(word: str) -> bool:
@@ -271,22 +370,24 @@ def _cli_use(command: str) -> bool:
     return bool(_MODULE.search(command) or _ENV.search(command))
 
 
+def _denied(tool_input: Mapping[str, Any], command: str, cfg: Config) -> str | None:
+    text = json.dumps(tool_input, ensure_ascii=False).replace("\\/", "/")
+    for form in protected_forms(cfg):
+        if _names(text, form):
+            return LEDGER.format(dir=form)
+    return CLI if _cli_use(command) else None
+
+
 def blocked(tool: str, tool_input: Mapping[str, Any], cfg: Config) -> str | None:
     """Why the agent's call is denied, or None."""
     if not cfg.hooks_guard:
         return None
     # Whatever the tool: Monitor, PowerShell and MCP terminals take a command too.
     command = tool_input.get("command")
-    command = command if isinstance(command, str) else None
-    names: list[_Word] = []
-    if command is not None and tool in POSIX_SHELLS:
-        messages, names = _mentions(command)
-        command = _without(command, messages)
-        tool_input = {**tool_input, "command": command}
-    text = json.dumps(tool_input, ensure_ascii=False).replace("\\/", "/")
-    for form in protected_forms(cfg):
-        if _names(text, form):
-            return LEDGER.format(dir=form)
-    if command is not None and _cli_use(_without(command, names)):
-        return CLI
-    return None
+    command = command if isinstance(command, str) else ""
+    reason = _denied(tool_input, command, cfg)
+    if reason is None or tool not in POSIX_SHELLS:
+        return reason
+    messages, names = _mentions(command)
+    command = _without(command, messages)
+    return _denied({**tool_input, "command": command}, _without(command, names), cfg)
