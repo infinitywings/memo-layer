@@ -8,10 +8,40 @@ root=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 key=$(printf '%s' "$root" | cksum | cut -d ' ' -f 1)
 UV_PROJECT_ENVIRONMENT="${XDG_CACHE_HOME:-$HOME/.cache}/rka-memory/env-$key"
 export UV_PROJECT_ENVIRONMENT
+
+# A hook that could not start: note it where `rka-memory doctor` looks, and
+# tell the user at a session start, at most once a day for each cause
+# ($1, then what to say in $2, then the hook event in $3). Nothing here may
+# fail the hook, so a disk that cannot be written only repeats the message.
+not_running() {
+  echo "rka-memory: $2" >&2
+  dir="${RKA_MEMORY_DIR:-$HOME/.rka-memory}"
+  today=$(date -u +%Y-%m-%d)
+  (
+    umask 077
+    mkdir -p "$dir"
+    printf -- '--- %s %s\nLauncherError: %s\n' "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" "$3" "$2" >>"$dir/hook-errors.log"
+  ) 2>/dev/null
+  [ "$3" = SessionStart ] || return 0
+  [ "$(cat "$dir/told-$1" 2>/dev/null)" != "$today" ] || return 0
+  (umask 077; echo "$today" >"$dir/told-$1") 2>/dev/null
+  printf '{"systemMessage": "rka-memory is not running: %s Nothing is recorded until this is fixed. Then run `rka-memory doctor`."}\n' "$2"
+}
+
 for uv in "$(command -v uv 2>/dev/null)" "$HOME/.local/bin/uv" "$HOME/.cargo/bin/uv" /opt/homebrew/bin/uv /usr/local/bin/uv; do
   if [ -n "$uv" ] && [ -x "$uv" ]; then
-    exec "$uv" run --quiet --frozen --no-dev --project "$root" -- rka-memory "$@"
+    [ "$1" = hook ] || exec "$uv" run --quiet --frozen --no-dev --project "$root" -- rka-memory "$@"
+    # Not exec: uv exits 2 on its own errors, which Claude Code reads from a
+    # hook as "block". A hook of ours answers on stdout and always exits 0,
+    # so any other status means it did not run.
+    "$uv" run --quiet --frozen --no-dev --project "$root" -- rka-memory "$@"
+    status=$?
+    for event; do :; done
+    [ "$status" -eq 0 ] || not_running uv "uv could not start it (exit status $status)." "$event"
+    exit 0
   fi
 done
-echo "rka-memory: uv not found; install it from https://docs.astral.sh/uv/" >&2
+[ "$1" = hook ] || { echo "rka-memory: uv not found; install it from https://docs.astral.sh/uv/" >&2; exit 127; }
+for event; do :; done
+not_running no-uv "uv was not found. Install it from https://docs.astral.sh/uv/." "$event"
 exit 0

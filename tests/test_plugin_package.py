@@ -45,7 +45,7 @@ def test_every_manifest_carries_the_package_version_and_points_at_this_plugin():
     assert claude["version"] == codex["version"] == market["plugins"][0]["version"] == VERSION
     assert codex["hooks"] == "./hooks/codex-hooks.json"
     assert market["plugins"][0]["source"] == "./"
-    mcp = json.loads((ROOT / ".mcp.json").read_text())["mcpServers"]["rka-memory"]
+    mcp = claude["mcpServers"]["rka-memory"]
     assert (mcp["command"], mcp["args"]) == ("${CLAUDE_PLUGIN_ROOT}/bin/rka-memory", ["mcp"])
 
 
