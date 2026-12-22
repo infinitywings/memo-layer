@@ -22,7 +22,20 @@ from pathlib import Path
 from string import Template
 from typing import Any, Iterable
 
-from rka_memory.domain import QUOTE_CHARS, Event, RecordKind, collapse, quoted, standing, testimony
+from rka_memory.domain import (
+    NO_PHRASE,
+    QUOTE_CHARS,
+    Event,
+    RecordKind,
+    canonical_json,
+    collapse,
+    misquoted,
+    quote_fits,
+    quoted,
+    standing_problem,
+    testimony,
+    unstopped,
+)
 
 PROMPT = Template(Path(__file__).with_name("extract_prompt.md").read_text(encoding="utf-8"))
 PREFIX = "You are the rule extractor for rka-memory"
@@ -58,16 +71,21 @@ class Withdrawal:
 @dataclass(frozen=True)
 class Located:
     """A rule whose quote was found in a user message. `standing` is set only
-    when the standing words were found in the same message."""
+    when the standing words were found in the same message. `refused` says why
+    the user's sentence does not make the quote a rule: the record is kept,
+    unconfirmed, and its label gives the reason."""
 
     rule: Rule
     message: Message
     standing: str | None
+    refused: str | None = None
 
     def statement(self) -> dict[str, str]:
         out = {"quote": self.rule.quote}
         if self.standing:
             out["marker"] = self.standing
+        if self.refused:
+            out["refused"] = self.refused
         return out
 
 
@@ -85,17 +103,23 @@ class Extraction:
 
 
 def user_messages(events: Iterable[Event]) -> list[Message]:
+    """The user's messages as logged, line breaks and all: where a line ends
+    says which words belong together."""
     return [
-        Message(e.id, collapse(e.payload.get("text") or ""))
+        Message(e.id, str(e.payload.get("text") or ""))
         for e in events
         if testimony(e) and e.payload.get("text")
     ]
 
 
-def build_prompt(messages: list[Message], records: list[tuple[str, str]]) -> str:
-    rows = "\n".join(f"- {rid}: {content}" for rid, content in records) or "(none)"
-    lines = "\n".join(f"{m.event_id}: {m.text}" for m in messages)
-    return PROMPT.substitute(records=rows, messages=lines)
+def build_prompt(messages: list[Message], records: list[tuple[str, str]], retired: list[tuple[str, str]] | None = None) -> str:
+    """`retired`: the user's rules that are no longer in force, so the model can
+    name one the user states again or turns round."""
+    def rows(of: list[tuple[str, str]]) -> str:
+        return "\n".join(f"- {rid}: {content}" for rid, content in of) or "(none)"
+
+    lines = "\n".join(f"{m.event_id}: {collapse(m.text)}" for m in messages)
+    return PROMPT.substitute(records=rows(records), retired=rows(retired or []), messages=lines)
 
 
 def _text(value: Any) -> str | None:
@@ -105,7 +129,7 @@ def _text(value: Any) -> str | None:
 def _rule(i: int, raw: Any) -> Rule | tuple[str, str]:
     if not isinstance(raw, dict):
         return (f"rule {i}", "not a JSON object")
-    quote = collapse(raw.get("quote") or "")
+    quote = unstopped(raw.get("quote") or "")
     label = f"rule {i}: {quote[:60]}"
     try:
         kind = RecordKind(raw.get("kind"))
@@ -133,7 +157,8 @@ def parse_output(text: str) -> tuple[list[Rule], list[Withdrawal], list[tuple[st
         raise ValueError("extractor output holds no JSON object")
     try:
         doc = json.loads(text[start : end + 1])
-    except json.JSONDecodeError as exc:
+        canonical_json(doc).encode()  # half a surrogate pair parses, and cannot be logged
+    except (json.JSONDecodeError, UnicodeEncodeError) as exc:
         raise ValueError(f"extractor output is not valid JSON: {exc}") from exc
     doc = doc if isinstance(doc, dict) else {}
     rules: list[Rule] = []
@@ -150,8 +175,9 @@ def parse_output(text: str) -> tuple[list[Rule], list[Withdrawal], list[tuple[st
 def _source(quote: str, messages: list[Message]) -> Message | str:
     """The message that holds `quote`, or why there is none."""
     low, high = QUOTE_CHARS
-    if not low <= len(quote) <= high:
-        return f"a quote holds {low} to {high} characters"
+    if not quote_fits(quote):
+        wide = "" if quote.isascii() else ", a Chinese, Japanese or Korean one counting as two"
+        return f"a quote holds {low} to {high} characters{wide}"
     found = next((m for m in messages if quoted(m.text, quote)), None)
     return found if found is not None else "quote is not in any user message of the session"
 
@@ -161,7 +187,8 @@ def locate(
 ) -> Extraction:
     """Keep what quotes a user message. Standing words that fail the engine's
     own check (a configured phrase next to the rule in its message) are
-    dropped, and the rule is kept without them."""
+    dropped, and the rule is kept without them. So is a rule whose sentence
+    says something else than the quote: kept, never confirmed."""
     kept: list[Located] = []
     gone: list[Withdrawn] = []
     dropped: list[tuple[str, str]] = []
@@ -171,15 +198,20 @@ def locate(
         if isinstance(source, str):
             dropped.append((label, source))
             continue
-        words = rule.standing
-        if words and not standing(source.text, rule.quote, words, phrases):
-            dropped.append((f"{label} standing {words[:40]!r}", "no standing phrase next to the rule in its message"))
+        words, refused = rule.standing, misquoted(source.text, rule.quote, phrases)
+        if refused:
+            dropped.append((f"{label} as the user's rule", refused))
             words = None
-        kept.append(Located(rule, source, words))
+        elif words and (why := standing_problem(source.text, rule.quote, words, phrases)):
+            dropped.append((f"{label} standing {words[:40]!r}", why))
+            words, refused = None, None if why == NO_PHRASE else why
+        kept.append(Located(rule, source, words, refused))
     for w in withdrawals:
         source = _source(w.quote, messages)
         if isinstance(source, str):
             dropped.append((f"withdrawal {w.index}: {w.quote[:60]}", source))
             continue
         gone.append(Withdrawn(w, source))
+    # The miner prompt numbers the rules the user stated; a refused one is not shown there.
+    kept.sort(key=lambda found: found.refused is not None)
     return Extraction(tuple(kept), tuple(gone), tuple(dropped))

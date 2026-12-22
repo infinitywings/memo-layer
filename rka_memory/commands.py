@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
-from rka_memory.domain import SCOPE_FIELDS
+from rka_memory.domain import DELIVERABLE, SCOPE_FIELDS, printable
 from rka_memory.skills.export import remove_withdrawn
 
 if TYPE_CHECKING:
@@ -58,7 +58,8 @@ def run(memory: Memory, prompt: str, session_id: str) -> str:
     if verb in ("confirm", "reject"):
         memory.verdict(target, confirm=verb == "confirm", session_id=session_id, reason=rest)
         files = _settle(memory, target, session_id)
-        return f"rka-memory recorded {verb} for {target}; now {_rung(memory, target)}{files}"
+        others = _other_words(memory, target) if verb == "reject" else ""
+        return f"rka-memory recorded {verb} for {target}; now {_rung(memory, target)}{others}{files}"
     condition, text = None, rest
     if verb in ("update", "close"):
         cond = CONDITION.match(rest)
@@ -88,6 +89,18 @@ def _settle(memory: Memory, target: str, session_id: str) -> str:
 def _rung(memory: Memory, record_id: str) -> str:
     rung = memory.world().records[record_id].rung
     return rung.value if rung else "unrated"
+
+
+def _other_words(memory: Memory, record_id: str) -> str:
+    """The wordings of a rejected rule that still reach the agent. Only the
+    user withdraws, and only by naming the record: that they say the same is
+    the extractor's reading."""
+    world = memory.world()
+    left = [world.records[r] for r in world.wordings(record_id) if world.records[r].rung in DELIVERABLE]
+    if not left:
+        return ""
+    named = ", ".join(f'{r.id} "{printable(r.spec.content[:90])}"' for r in left)
+    return f". The same rule is still in force in other words: {named}; `rkm reject <id>` withdraws each"
 
 
 def _impact_text(report: dict) -> str:

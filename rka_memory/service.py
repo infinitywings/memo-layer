@@ -11,7 +11,18 @@ from typing import Any
 from rka_memory import config as config_mod
 from rka_memory import notepad, relations
 from rka_memory.config import Config
-from rka_memory.domain import Actor, Event, FieldConstraint, Kind, Polarity, State, clock_now, derived_id
+from rka_memory.domain import (
+    PROMPT_MAX_CHARS,
+    Actor,
+    Event,
+    FieldConstraint,
+    Kind,
+    Polarity,
+    State,
+    clock_now,
+    derived_id,
+    kept_text,
+)
 from rka_memory.kernel import views
 from rka_memory.kernel import trials
 from rka_memory.kernel.evidence import applicable, counted, inside, statement
@@ -195,8 +206,7 @@ class Memory:
         before the session ends, since mining reads the session once."""
         if not text.strip():
             raise ValueError("no words to record")
-        clipped = text[: self.cfg.payload_max_chars]
-        payload = {"text": clipped, "sha": hashlib.sha256(text.encode()).hexdigest()}
+        payload = kept_text(text, max(PROMPT_MAX_CHARS, self.cfg.payload_max_chars))
         ev = Event.new(Kind.USER_SAID, Actor.USER, session_id, payload)
         self.append(ev)
         return ev

@@ -34,7 +34,7 @@ Type these as your whole prompt in Claude Code. The hook records them as yours a
 | Command | What it does |
 |---|---|
 | `rkm confirm <id>` | Validates a record |
-| `rkm reject <id> <reason>` | Withdraws a record and what depends on it |
+| `rkm reject <id> <reason>` | Withdraws a record and what depends on it. If you also stated the rule in other words, the reply names those records, which stay in force |
 | `rkm qualify <id> <text>` | Adds a condition, exception or limit |
 | `rkm correct <id> <text>` | Changes the wording |
 | `rkm replace <id> <text>` | Replaces a record that was wrong |
@@ -147,7 +147,7 @@ The miner's prompt holds what you typed, the agent's tool calls and file changes
 
 The log directory on your machine keeps more: the full text of what tools returned, the files the agent wrote, and the agent's replies. Only very large items are left out. It does not remove secrets that a tool printed.
 
-Each mining run covers the events no earlier run covered. A resumed session has its new events mined at its next end, or when a later session starts. A session too long for one prompt is mined in several parts of up to `miner.events_max_chars` characters, oldest first.
+Each mining run covers the events no earlier run covered. A resumed session has its new events mined at its next end, or when a later session starts. If the model's reply cannot be read, rka-memory asks once more, then leaves that part for the next three runs. `rka-memory doctor` says when it gave up, and `rka-memory mine <session-id> --force` asks again. A session too long for one prompt is mined in several parts of up to `miner.events_max_chars` characters, oldest first.
 
 **Skill files.** A validated procedure is written as a skill, `rka-<id>/SKILL.md`: in `<project>/.claude/skills` if it belongs to a project, where its own `.gitignore` keeps it out of git, else in `~/.claude/skills`. At L2 it loads only when you call it. At L3 it can load by itself. The file goes away when you reject the record. New and changed files are written when a session is mined, or at once with `rka-memory export-skills`. Files you add to the directory are never deleted. If you change `SKILL.md` itself, your text is kept beside it as `SKILL.edited-<...>.md`, which no session loads, and the file is written from the record again; to change what the skill says, use `rkm correct`. `skills.export_files: false` stops writing skill files.
 

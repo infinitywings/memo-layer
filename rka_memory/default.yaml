@@ -16,11 +16,12 @@ gate:
   retire_after_days: 60       # untouched L1 records retire to L4
   validation: attested        # attested (DESIGN_V3) | threshold (DESIGN_V2's labelling, kept for comparison)
   # A user's quoted rule confirms its record only when the words the extractor
-  # quotes as making it standing hold one of these phrases (case aside) and lie
-  # within 200 characters of the rule in the same message.
+  # quotes as making it standing hold one of these phrases (whole words, case
+  # aside) and lie within 200 characters of the rule in the same message, and
+  # when the user's sentence neither negates the quote nor asks it.
   standing_phrases: [from now on, going forward, from here on, always, never, every time, each time, whenever,
-                     house rule, remember, in future, in the future, by default, as a rule,
-                     以后, 今后, 从现在起, 从现在开始, 往后, 每次, 总是, 始终, 一直, 永远, 记住, 默认, 规矩]
+                     house rule, house rules, remember, in future, in the future, by default, as a rule,
+                     以后, 今后, 从现在起, 从现在开始, 往后, 每次, 总是, 始终, 永远, 记住, 默认, 规矩]
 
 weights:                      # grounding weight per event kind (absent kinds never ground)
   exit_code: 1.0
@@ -51,10 +52,10 @@ scope:
 signals:
   repeat_threshold: 0.8       # prompt similarity that counts as user_repeat
   repeat_lookback_sessions: 50
-  dedup_threshold: 0.75       # candidate similarity that merges into an existing record
+  dedup_threshold: 0.75       # similarity at which a candidate in the miner's words merges into an existing record; a rule you state needs the same words
   setup_records: true
   test_commands: [pytest, "uv run pytest", "npm test", "pnpm test", "yarn test", "cargo test", "go test", "make test", "bun test", vitest, jest]
-  payload_max_chars: 2000
+  payload_max_chars: 2000     # of a tool's input or output; a prompt the user typed is kept whole up to 40,000
 
 miner:
   backend: auto               # auto (claude_cli if `claude` is installed, else codex_cli, else none) | claude_cli | codex_cli | openai_compat | none | silent

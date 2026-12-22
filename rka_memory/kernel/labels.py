@@ -74,6 +74,7 @@ from rka_memory.kernel.evidence import (
     is_targeted,
     meets_l2,
     modified_sessions,
+    refusal,
     tainted_rule,
 )
 from rka_memory.kernel import trials
@@ -515,6 +516,8 @@ def _label_one(
         retired = _retired(rec, world, cfg, now, None)
     if retired:
         return Label(rid, Rung.L4, retire, **common)
+    if "trial" not in common and not counters:
+        why = refusal(rec, world, cfg) or why
     return Label(rid, Rung.L1, why, **common)
 
 

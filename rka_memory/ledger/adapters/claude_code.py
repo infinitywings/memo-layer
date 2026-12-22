@@ -7,7 +7,6 @@ Claude Code versions, so every field is read tolerantly.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import shlex
@@ -16,7 +15,19 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
 from rka_memory.config import Config
-from rka_memory.domain import Actor, Event, Kind, RecordKind, RecordSpec, Scope, State, canonical_json, derived_id
+from rka_memory.domain import (
+    PROMPT_MAX_CHARS,
+    Actor,
+    Event,
+    Kind,
+    RecordKind,
+    RecordSpec,
+    Scope,
+    State,
+    canonical_json,
+    derived_id,
+    kept_text,
+)
 
 WRITE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 # Tools that cannot change a file. After any other tool the runner re-reads
@@ -537,8 +548,8 @@ def user_msg_event(
         author,
         sid,
         {
-            "text": _clip(text, cfg),
-            "sha": hashlib.sha256(text.encode()).hexdigest(),
+            # What an application composed is no one's testimony and keeps a tool payload's limit.
+            **kept_text(text, max(PROMPT_MAX_CHARS, cfg.payload_max_chars) if author is Actor.USER else cfg.payload_max_chars),
             "prompt_id": prompt_id,
         },
         state_hash=state_hash,

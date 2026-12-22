@@ -708,16 +708,21 @@ MINER_ERRORS = "miner-errors.log"
 
 def _mine_inline(memory: Memory, session_id: str, sync: bool) -> None:
     """Mine (which gates and exports) and sync before the hook returns, so a
-    workload's ledger order follows its stream exactly."""
+    workload's ledger order follows its stream exactly. No session start mines
+    here as it does in `spawn` mode, so what an earlier run could not read is
+    asked for again now, after the session that just ended."""
     from rka_memory.ledger import core
     from rka_memory.miner import miner
 
+    world = memory.world()
+    owed = [s.id for s in world.sessions.values() if s.id != session_id and world.owed(s.id)]
     with contextlib.redirect_stdout(io.StringIO()):
-        result = miner.mine_session(memory, session_id)
-        if result.status in (miner.MineStatus.BACKEND_ERROR, miner.MineStatus.NO_OUTPUT):
-            # What the failed prompt held stays unmined; say why, where a run can find it.
-            with open(memory.cfg.ledger_dir / MINER_ERRORS, "a") as fh:
-                fh.write(f"{session_id} {result.status.value}: {result.detail}\n")
+        for sid in (session_id, *owed[:CATCHUP_MINES]):
+            result = miner.mine_session(memory, sid)
+            if result.status in (miner.MineStatus.BACKEND_ERROR, miner.MineStatus.NO_OUTPUT, miner.MineStatus.PARSE_ERROR):
+                # What the failed prompt held stays unmined; say why, where a run can find it.
+                with open(memory.cfg.ledger_dir / MINER_ERRORS, "a") as fh:
+                    fh.write(f"{sid} {result.status.value}: {result.detail}\n")
         if sync:
             core.sync(memory)
 

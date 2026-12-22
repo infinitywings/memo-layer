@@ -14,7 +14,7 @@ from importlib import metadata
 from pathlib import Path
 
 from rka_memory.config import Config
-from rka_memory.domain import Actor, Kind
+from rka_memory.domain import Actor, Kind, printable
 from rka_memory.ledger import core
 from rka_memory.service import Memory
 
@@ -66,12 +66,15 @@ def report(memory: Memory, now: datetime | None = None) -> list[str]:
     starts = [s.started.ts for s in world.sessions.values() if s.started is not None]
     week = (now - timedelta(days=7)).isoformat()
     ended = [s for s in world.sessions.values() if s.ended is not None]
-    mined = {s.id for s in ended if s.mined_through is not None}
+    mined = {s.id for s in ended if s.mined_through is not None and not s.given_up}
+    given_up = [s.id for s in world.sessions.values() if s.given_up]
+    unread = [s.id for s in world.sessions.values() if world.owed(s.id)]
     count, when, event, kind = _hook_errors(cfg.ledger_dir / "hook-errors.log")
     rungs: dict[str, int] = {}
     for rec in world.records.values():
         key = rec.rung.value if rec.rung else "-"
         rungs[key] = rungs.get(key, 0) + 1
+    refused = [rid for rid, lab in memory.labels(world, now).by_id.items() if lab.reason.startswith("not confirmed: ")]
     prompts = [e.actor for e in world.events.values() if e.kind is Kind.USER_MSG]
     typed, composed = prompts.count(Actor.USER), prompts.count(Actor.APP)
     lines = [
@@ -80,7 +83,11 @@ def report(memory: Memory, now: datetime | None = None) -> list[str]:
         f"events: {len(world.events)}; sessions: {len(world.sessions)}, {sum(t >= week for t in starts)} started in the last 7 days",
         f"last session start: {max(starts) if starts else 'never'}",
         f"ended sessions mined: {len(mined)} of {len(ended)}",
+        *([f"miner replies that could not be read, to be asked for again: {len(unread)} session(s)"] if unread else []),
+        *([f"miner replies given up on: {len(given_up)} session(s), the latest {printable(given_up[-1])}; `rka-memory mine <id> --force` asks again"]
+          if given_up else []),
         f"records by rung: {', '.join(f'{k} {v}' for k, v in sorted(rungs.items())) or 'none'}",
+        *([f"quotes of the user's words that confirm no rule: {len(refused)}, the latest {refused[-1]}; `rka-memory explain <id>` says why"] if refused else []),
         f"miner: {_miner(cfg)}",
         f"hook errors: {count}" + (f"; latest {when} in {event} ({kind or 'unknown type'})" if count else ""),
         f"guard: {'on' if cfg.hooks_guard else 'off'}",

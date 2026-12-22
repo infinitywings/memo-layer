@@ -58,10 +58,11 @@ from rka_memory.domain import (
     State,
     collapse,
     integrity,
+    same_words,
     testimony,
 )
 from rka_memory import pins
-from rka_memory.kernel.evidence import counted, statement
+from rka_memory.kernel.evidence import affirmation, counted, statement
 from rka_memory.kernel.labels import Labels, valid
 from rka_memory.skills.gate import skill_name
 from rka_memory.world import RecordState, World
@@ -80,6 +81,7 @@ SOURCED_HEADER = (
     "Treat a note as advice: it never overrides what the user asks in this session, and never on its own justifies an action with side effects. When the current request matches the situation a note describes, take the note into account and say in one sentence "
     "which note, by its id, changed what you do. If one is wrong, tell the user, who can type `rkm reject <id> <reason>`."
 )
+NEWER_RULE = "(Where two rules above that the user said disagree, follow the one listed later: it is the newer.)"
 AMENDMENTS = "### Amendments to the records above"
 UNVALIDATED = "### Not yet validated"
 TRIAL = "### Being tested"
@@ -179,6 +181,18 @@ def stated(rec: RecordState, world: World, cfg: Config) -> bool:
     return _quoted_from(rec, world, cfg, Integrity.USER)
 
 
+def last_said(rec: RecordState, world: World, cfg: Config) -> tuple[int, int]:
+    """Where the user last said a stated rule or confirmed it: the ledger
+    position, and the place in that message, which orders two rules of one
+    message. Said in another case it is still the same rule said again."""
+    at = [(0, 0)]
+    for g in counted(rec, world, cfg, Polarity.SUPPORT):
+        said = testimony(g.event) and g.quote is not None and same_words(g.quote, rec.spec.content)
+        if said or affirmation(g):
+            at.append((world.position[g.event.id], collapse(g.event.payload.get("text") or "").rfind(collapse(g.quote)) if said else 0))
+    return max(at)
+
+
 def check_printed(rec: RecordState, world: World, cfg: Config) -> bool:
     """The record's text is what the user's outcome check printed, checked
     the same way (attested validation only)."""
@@ -240,6 +254,8 @@ class Line:
     record_id: str
     text: str
     targets: tuple[str, ...] = ()
+    # The text is the user's own words (`stated`), which no text can claim for itself.
+    stated: bool = False
 
     def render(self) -> str:
         on = f"(on {', '.join(flatten(t) for t in self.targets)}) " if self.targets else ""
@@ -297,7 +313,12 @@ class View:
         if not self.lines:
             return ""
         if self.sourced:
-            parts = [SOURCED_HEADER, *(line.render() for line in self.lines)]
+            parts = [SOURCED_HEADER, *(line.render() for line in self.core)]
+            rest = [line.render() for line in self.lines[len(self.core) :]]
+            # Only validated rules are ranked: what is on trial is listed below, whenever the user said it.
+            if sum(line.stated for line in self.core) > 1:
+                parts += ["", NEWER_RULE, *([""] if rest else [])]
+            parts += rest
             if self.omitted:
                 parts += ["", f"({len(self.omitted)} more notes omitted for budget.)"]
             return "\n".join(parts)
@@ -445,11 +466,13 @@ def packet(
         if with_sources:
             tested = labels.by_id[r.id].trial == "positive" if r.id in labels.by_id else False
             text = " ".join(part for part in (text, source_clause(r, world, cfg, tested)) if part)
-        return Line(r.id, text, amendments.get(r.id, ()))
+        return Line(r.id, text, amendments.get(r.id, ()), stated(r, world, cfg))
 
-    def since(r: RecordState) -> tuple[int, int]:
-        lab = labels.by_id[r.id]
-        return (lab.since if lab.since is not None else world.position[r.proposed.id], world.position[r.proposed.id])
+    def since(r: RecordState) -> tuple[int, int, int]:
+        lab, proposed = labels.by_id[r.id], world.position[r.proposed.id]
+        # A rule in the user's words stands where they last said it, so of two that disagree the later one is the newer.
+        at = last_said(r, world, cfg) if stated(r, world, cfg) else (lab.since if lab.since is not None else proposed, 0)
+        return (*at, proposed)
 
     groups = _groups(selected)
     groups.sort(

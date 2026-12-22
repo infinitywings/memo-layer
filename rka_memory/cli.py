@@ -7,7 +7,7 @@ import json
 import re
 import sys
 from rka_memory.config import ARMS
-from rka_memory.domain import clock_now, printable
+from rka_memory.domain import DELIVERABLE, clock_now, printable
 from pathlib import Path
 
 
@@ -94,7 +94,9 @@ def cmd_status(args) -> int:
     rows = sorted(world.records.values(), key=lambda r: (-(r.rung.order if r.rung else -2), r.id))
     for r in rows:
         rung = r.rung.value if r.rung else "-"
-        print(f"{rung:4} {r.id}  {r.spec.kind.value:10}  {printable(r.spec.content[:90])}")
+        others = [o for o in world.wordings(r.id) if world.records[o].rung in DELIVERABLE] if r.rung not in DELIVERABLE else []
+        note = f"  (in force in other words: {', '.join(others)})" if others else ""
+        print(f"{rung:4} {r.id}  {r.spec.kind.value:10}  {printable(r.spec.content[:90])}{note}")
     print(f"\n{len(world.events)} events, {len(world.sessions)} sessions, {len(world.records)} records", file=sys.stderr)
     if world.anomalies:
         print(f"{len(world.anomalies)} skipped rung changes (gate races): run `rka-memory replay`", file=sys.stderr)
@@ -159,7 +161,10 @@ def cmd_verdict(args) -> int:
     ev = mem.verdict(args.record_id, confirm=args.command == "confirm", reason=getattr(args, "reason", ""))
     moves = mem.gate()
     files = remove_withdrawn(mem, {args.record_id, *(m.payload.get("record_id") for m in moves)})
-    _print({"event_id": ev.id, "moves": [m.payload for m in moves if m.payload.get("record_id") == args.record_id]})
+    out = {"event_id": ev.id, "moves": [m.payload for m in moves if m.payload.get("record_id") == args.record_id]}
+    world = mem.world()
+    others = [r for r in world.wordings(args.record_id) if world.records[r].rung in DELIVERABLE]
+    _print({**out, "in_force_in_other_words": others} if others and args.command == "reject" else out)
     for said in files:
         print(f"rka-memory: {said}", file=sys.stderr)
     return 0

@@ -8,7 +8,8 @@ finds in a user message (see `extract`); then the full miner call proposes
 lessons in its own words. Both outputs are parsed at the
 boundary into typed values, then `plan` turns them into the only event kinds
 the miner may write: RECORD_PROPOSED, EVIDENCE_LINKED, a session JUDGMENT and
-one COST per prompt, which names the last event the prompt covered.
+one COST per prompt, which names the last event the prompt covered, or the
+replies to it that could not be read and so are asked for again.
 Rungs stay with the validity engine, which runs right after.
 """
 
@@ -16,7 +17,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
@@ -43,8 +44,14 @@ from rka_memory.domain import (
     State,
     Step,
     canonical_json,
+    clock_now,
+    collapse,
     new_id,
+    same_words,
+    testimony,
 )
+from rka_memory.kernel.labels import label as label_records
+from rka_memory.kernel.views import superseded
 from rka_memory.ledger import checks as runner_checks
 from rka_memory.miner import backends, dedup, extract
 from rka_memory.skills.export import export_skills
@@ -58,6 +65,12 @@ PAYLOAD_CHARS = 240
 VERDICT_KINDS = (Kind.USER_CONFIRM, Kind.USER_REJECT)
 EXISTING_RUNGS = (Rung.L1, Rung.L2, Rung.L3)
 RULE_KINDS = frozenset(k.value for k in extract.RULE_KINDS)
+# The two replies one prompt's events are asked for: the rules the user
+# stated, and the lessons of the session.
+REPLIES = ("rules", "lessons")
+# Later runs that ask again for a reply that could not be read, before the miner gives it up.
+LATER_TRIES = 3
+AGAIN = "\n\nYour last reply to this could not be read as JSON. Reply with the one JSON object described above and nothing else."
 NOT_COUNTERABLE = "record was neither delivered in this session or a session it edited nor an unverified claim"
 # What a file claim may be: a requirement, never a fact about the project.
 CLAIM_KINDS = frozenset({RecordKind.CONSTRAINT, RecordKind.PREFERENCE, RecordKind.PROCEDURE})
@@ -102,6 +115,9 @@ class MinerView:
     # L1 records that apply and were not delivered: claims nothing has yet
     # shown to hold, listed apart so the miner does not build on them.
     unverified: tuple[RecordRow, ...] = ()
+    # The user's rules that apply and are no longer in force (L4), which only
+    # the rule extractor sees: the user may state one again or turn it round.
+    retired: tuple[RecordRow, ...] = ()
     # Events of the session before `events`: mined by earlier prompts.
     earlier: int = 0
     # Characters of each event's payload a prompt line shows.
@@ -180,6 +196,8 @@ class MineResult:
     session_id: str
     status: MineStatus
     detail: str = ""
+    # What happens to the events of a prompt whose reply could not be read.
+    unread: str = ""
     task_class: str | None = None
     tokens: int = 0
     seconds: float = 0.0
@@ -198,6 +216,7 @@ class MineResult:
             "session_id": self.session_id,
             "status": self.status.value,
             "detail": self.detail,
+            "unread": self.unread,
             "task_class": self.task_class,
             "tokens": self.tokens,
             "seconds": self.seconds,
@@ -222,6 +241,12 @@ def delivered_records(world: World, session_id: str) -> list[RecordState]:
     return sorted(recs, key=lambda r: world.position[r.proposed.id])
 
 
+def _users_rule(rec: RecordState, world: World) -> bool:
+    """The user wrote the record, stated it or confirmed it."""
+    verdicts = (Kind.USER_CONFIRM, Kind.USER_AMEND)
+    return dedup.in_users_words(rec, world) or any(world.events[link.event_id].kind in verdicts for link in rec.links if link.event_id in world.events)
+
+
 def _row(rec: RecordState) -> RecordRow:
     return RecordRow(rec.id, rec.spec.kind.value, rec.rung.value if rec.rung else "-", rec.spec.content)
 
@@ -238,19 +263,22 @@ def _line(event: Event, chars: int = PAYLOAD_CHARS) -> str:
 
 def windows(events: Sequence[Event], max_chars: int, chars: int = PAYLOAD_CHARS) -> list[tuple[Event, ...]]:
     """`events` cut, in order, into runs whose prompt lines fit in `max_chars`
-    each. A session can run for days and thousands of events; one prompt
+    each, and whose user messages, which the rule extractor reads whole, do
+    too. A session can run for days and thousands of events; one prompt
     cannot hold them all. Session markers left over at the end join the run
     before them: alone they would cost a prompt with nothing to mine."""
     out: list[tuple[Event, ...]] = []
     run: list[Event] = []
-    used = 0
+    used = said = 0
     for ev in events:
         size = len(_line(ev, chars)) + 1
-        if run and used + size > max_chars:
+        words = len(str(ev.payload.get("text") or "")) if testimony(ev) else 0
+        if run and (used + size > max_chars or said + words > max_chars):
             out.append(tuple(run))
-            run, used = [], 0
+            run, used, said = [], 0, 0
         run.append(ev)
         used += size
+        said += words
     if run and out and all(e.kind in SESSION_MARKERS for e in run):
         out[-1] += tuple(run)
     elif run:
@@ -268,11 +296,12 @@ def view_of(world: World, session_id: str, cfg: Config, window: Sequence[Event] 
     touched = set().union(*(world.touches.get(e.id, ()) for e in events))
     delivered = delivered_records(world, session_id)
     seen = {r.id for r in delivered}
-    applicable = [
+    unseen = [
         r
         for r in sorted(world.records.values(), key=lambda r: world.position[r.proposed.id])
-        if r.id not in seen and r.rung in EXISTING_RUNGS and could_apply(r.scope, sess.state)
+        if r.id not in seen and could_apply(r.scope, sess.state)
     ]
+    applicable = [r for r in unseen if r.rung in EXISTING_RUNGS]
     return MinerView(
         session_id=session_id,
         state=sess.state,
@@ -283,6 +312,7 @@ def view_of(world: World, session_id: str, cfg: Config, window: Sequence[Event] 
         existing=tuple(_row(r) for r in applicable if r.rung is not Rung.L1),
         anchors=tuple(sorted(touched)) if cfg.graph_anchors else (),
         unverified=tuple(_row(r) for r in applicable if r.rung is Rung.L1),
+        retired=tuple(_row(r) for r in unseen if r.rung is Rung.L4 and r.spec.kind.value in RULE_KINDS and _users_rule(r, world)),
         earlier=sum(1 for e in shown if world.position[e.id] < first),
         payload_chars=cfg.miner_payload_chars,
         file_claims=cfg.miner_file_claims,
@@ -424,7 +454,8 @@ def parse_output(text: str) -> MinerOutput:
         raise ValueError("miner output holds no JSON object")
     try:
         doc = json.loads(text[start : end + 1])
-    except json.JSONDecodeError as exc:
+        canonical_json(doc).encode()  # half a surrogate pair parses, and cannot be logged
+    except (json.JSONDecodeError, UnicodeEncodeError) as exc:
         raise ValueError(f"miner output is not valid JSON: {exc}") from exc
     candidates: list[Candidate] = []
     links: dict[str, list[RecordLink]] = {"counter_links": [], "support_links": []}
@@ -477,6 +508,7 @@ class _Planner:
         self.events: list[Event] = []
         # Records the prompts listed: the only ones a new record may supersede.
         self.listed: set[str] = set()
+        # The rules among them, those no longer in force included.
         self.rule_records: set[str] = set()
         # `stated-<n>` in the miner prompt -> the record stated rule n became.
         self.stated: dict[str, str] = {}
@@ -500,6 +532,9 @@ class _Planner:
             return None
         if by_user:
             ok, why = old in self.rule_records, "replaces a record that was not listed as a rule"
+            if ok and self._said_since(self.world.records[old], max(self.world.position[e] for e in c.evidence)):
+                # A session mined late: its rule is the older of the two.
+                ok, why = False, "the user stated or confirmed that rule after this message"
         else:
             rec = self.world.records.get(old)
             ok = old in self.listed and rec is not None and rec.spec.kind is c.kind is RecordKind.PROCEDURE
@@ -561,9 +596,18 @@ class _Planner:
         return True
 
     def candidate(
-        self, label: str, c: Candidate, statement: dict[str, str] | None = None, by_user: bool = False
+        self,
+        label: str,
+        c: Candidate,
+        statement: dict[str, str] | None = None,
+        by_user: bool = False,
+        known: RecordState | None = None,
+        restates: str | None = None,
     ) -> str | None:
-        """Plan one candidate; return the record it became or merged into."""
+        """Plan one candidate; return the record it became or merged into. A
+        user's rule (`by_user`) merges into `known` or into nothing: likeness
+        never decides what the user said. `restates` names the rule a new
+        record says in other words, so that a reject of one can name the other."""
         c = self.resolve_stated(c)
         claim = c.claimed_by if self.cfg.miner_file_claims else None
         if claim is not None:
@@ -579,7 +623,7 @@ class _Planner:
         # close the wording ("starts with `TL;DR:`" for "starts with `Summary:`").
         # A file claim merges only into a file claim, and nothing else into
         # one, so the mark that keeps it from the agent survives.
-        dup = None if replaces else dedup.find_duplicate(
+        dup = known if by_user else None if replaces else dedup.find_duplicate(
             c.content, c.kind, self.world, state, self.cfg.dedup_threshold, file_claim=claim is not None
         )
         if dup is not None:
@@ -627,7 +671,8 @@ class _Planner:
             cites=c.cites,
             claimed_by=claim,
         )
-        self.emit(Kind.RECORD_PROPOSED, {**spec.to_json(), "mined_from_session": self.session_id})
+        proposal = {**spec.to_json(), "mined_from_session": self.session_id}
+        self.emit(Kind.RECORD_PROPOSED, {**proposal, "restates": restates} if restates else proposal)
         rec = self.world.records[spec.record_id]
         # A citation is checked when it is made, by the runner, and logged
         # before any label reads it (DESIGN_V2 8.2).
@@ -688,15 +733,75 @@ class _Planner:
             supersedes=one(c.supersedes) if c.supersedes else None,
         )
 
+    def _ruled_since(self, rec: RecordState, at: int) -> bool:
+        """The user rejected, changed or replaced the record, or spoke
+        against it, after ledger position `at`."""
+        w = self.world
+        against = [link.event_id for link in rec.links if link.polarity is Polarity.COUNTER]
+        against += [a.event.id for a in w.replaced_by(rec.id)]
+        against += [r.links[0].event_id for r in w.records.values() if r.spec.supersedes == rec.id and dedup.in_users_words(r, w)]
+        return any(e in w.events and w.events[e].actor is Actor.USER and w.position[e] > at for e in against)
+
+    def _said_since(self, rec: RecordState, at: int) -> bool:
+        """The user stated or confirmed the record after ledger position `at`."""
+        cited = (self.world.events.get(link.event_id) for link in rec.links if link.polarity is Polarity.SUPPORT)
+        return any(ev is not None and (testimony(ev) or ev.kind in (Kind.USER_CONFIRM, Kind.USER_AMEND)) and self.world.position[ev.id] > at for ev in cited)
+
+    def said_before(self, found: extract.Located) -> RecordState | None:
+        """The record that already holds this statement, or None when the
+        statement needs a record of its own.
+
+        A rule merges only into a rule of the user's of the same words that is
+        in force. Merging it into one that is alike, rejected, replaced or in
+        the miner's words would lose what the user said now. The exceptions
+        are statements that say nothing new: the same message read again, also
+        when the quote is cut a little differently, and one the user has since
+        ruled against, which must not come back as a new record."""
+        quote, event_id, w = found.rule.quote, found.message.event_id, self.world
+        state = w.session(self.session_id).state
+        same, recut = [], []
+        for rec in reversed(w.records.values()):
+            if not rec.scope.covers(state) or not dedup.in_users_words(rec, w):
+                continue
+            reread = any(link.event_id == event_id and link.polarity is Polarity.SUPPORT for link in rec.links)
+            if same_words(quote, rec.spec.content):
+                if reread or self._ruled_since(rec, w.position[event_id]):
+                    return rec
+                same.append(rec)
+            elif reread and dedup.overlap(found.message.text, quote, rec.spec.content):
+                if self._ruled_since(rec, w.position[event_id]):
+                    return rec
+                if dedup.adds_nothing(quote, rec.spec.content, self.cfg.gate.standing_phrases):
+                    recut.append(rec)
+        if not (same or recut) or found.refused:
+            return None
+        labels = label_records(w, self.cfg, clock_now())
+        hidden = superseded(w, labels, self.cfg, state)
+        for rec in recut:
+            if labels.by_id[rec.id].valid and rec.id not in hidden:
+                return rec
+        for rec in () if found.rule.replaces else same:
+            lab = labels.by_id[rec.id]
+            # Words that differ in case cannot confirm a record (`evidence.counted`).
+            if lab.rung is not Rung.L4 and rec.id not in hidden and (lab.valid or collapse(quote) == collapse(rec.spec.content)):
+                return rec
+        return None
+
     def rule(self, found: extract.Located, listed: set[str]) -> str | None:
-        """A rule in the user's own words: evidence for the record it restates,
-        or a new record citing the message that holds it. Returns that record."""
+        """A rule in the user's own words: more evidence for the record that
+        already holds those words, or a new record citing the message that
+        holds them, also when the rule restates a listed record in other
+        words. Returns that record."""
         label, rule, event_id = f"rule {found.rule.index}", found.rule, found.message.event_id
-        statement = found.statement()
-        if rule.restates:
-            link = RecordLink(rule.restates, event_id, "the user stated this rule again")
-            self.record_link(label, link, Polarity.SUPPORT, listed, "restates a record that was not listed", statement)
-            return rule.restates if rule.restates in listed else None
+        statement, known, named = found.statement(), self.said_before(found), self.world.records.get(rule.restates or "")
+        if rule.restates and rule.restates not in self.rule_records:
+            self.result.dropped.append(Drop(f"{label} {rule.restates}", "restates a record that was not listed"))
+        elif named is not None and named.id in listed and not found.refused:
+            if known is named or not same_words(rule.quote, named.spec.content):
+                link = RecordLink(named.id, event_id, "the user stated this rule again")
+                self.record_link(label, link, Polarity.SUPPORT, listed, "restates a record that was not listed", statement)
+            if known is named:
+                return named.id
         return self.candidate(
             label,
             Candidate(
@@ -713,6 +818,8 @@ class _Planner:
             ),
             statement,
             by_user=True,
+            known=known,
+            restates=named.id if named is not None and named.id in self.rule_records and not found.refused else None,
         )
 
     def withdraw(self, gone: extract.Withdrawn, listed: set[str]) -> None:
@@ -752,7 +859,7 @@ def plan(
     listed = {r.id for r in view.listed}
     planner.judge_task_class(out.task_class)
     rule_records = {r.id for r in view.listed if r.kind in RULE_KINDS}
-    planner.listed, planner.rule_records = listed, rule_records
+    planner.listed, planner.rule_records = listed, rule_records | {r.id for r in view.retired}
     for n, found in enumerate(extraction.rules if extraction else ()):
         rid = planner.rule(found, rule_records)
         if rid is not None:
@@ -776,33 +883,56 @@ def plan(
     return planner.events
 
 
-def _cost(session_id: str, tokens: int, seconds: float, through: str) -> Event:
-    payload = {"component": "miner", "session_id": session_id, "tokens": tokens, "seconds": seconds}
-    payload["through"] = through
-    return Event.new(Kind.COST, Actor.RUNNER, session_id, payload)
+def _cost(
+    window: Sequence[Event], tokens: int, seconds: float, unread: tuple[str, ...] = (), gave_up: bool = False
+) -> Event:
+    sid = window[0].session_id
+    payload: dict[str, Any] = {"component": "miner", "session_id": sid, "tokens": tokens, "seconds": seconds}
+    payload |= {"from": window[0].id, "through": window[-1].id}
+    if unread:
+        payload |= {"unread": list(unread), "gave_up": gave_up}
+    return Event.new(Kind.COST, Actor.RUNNER, sid, payload)
+
+
+def _ask[T](
+    backend: backends.Backend, prompt: str, parse: Callable[[str], T], spent: list[backends.Completion]
+) -> T | str | None:
+    """The parsed reply to `prompt`, asked once more if the first cannot be
+    read; why it could not be read; or None when the backend says nothing."""
+    why: str | None = None
+    for text in (prompt, prompt + AGAIN):
+        reply = backend(text)
+        spent.append(reply)
+        if not reply.text.strip():
+            return why
+        try:
+            return parse(reply.text)
+        except (ValueError, RecursionError) as exc:
+            why = str(exc)
+    return why
 
 
 def stated_rules(
-    view: MinerView, cfg: Config, backend: backends.Backend, result: MineResult
-) -> tuple[extract.Extraction | None, backends.Completion | None]:
+    view: MinerView, cfg: Config, backend: backends.Backend, result: MineResult, spent: list[backends.Completion]
+) -> extract.Extraction | str | None:
     """Ask which rules the user stated or withdrew in the prompt's events and
-    keep what quotes a user message. Returns that with the completion to bill.
-    The rule records the extractor sees are the ones the miner prompt lists."""
+    keep what quotes a user message. Returns that, None when there is no
+    message to read, or why no reply could be read. The rule records the
+    extractor sees are the ones the miner prompt lists, and the user's rules
+    that are no longer in force."""
     messages = extract.user_messages(view.events)
     if not messages:
-        return None, None
-    records = [(r.id, r.content) for r in view.listed if r.kind in RULE_KINDS]
-    completion = backend(extract.build_prompt(messages, records))
-    if not completion.text.strip():
-        return None, completion
-    try:
-        rules, withdrawals, dropped = extract.parse_output(completion.text)
-    except ValueError as exc:
-        result.dropped.append(Drop("rule extractor", str(exc)))
-        return None, completion
+        return None
+    rules_shown = [r for r in (*view.listed, *view.retired) if r.kind in RULE_KINDS]
+    records = [(r.id, r.content) for r in rules_shown if r.rung != Rung.L4.value]
+    retired = [(r.id, r.content) for r in rules_shown if r.rung == Rung.L4.value]
+    found = _ask(backend, extract.build_prompt(messages, records, retired), extract.parse_output, spent)
+    if not isinstance(found, tuple):
+        return found or "extractor returned no output"
+    rules, withdrawals, dropped = found
     extraction = extract.locate(rules, withdrawals, messages, cfg.gate.standing_phrases)
     result.dropped.extend(Drop(item, reason) for item, reason in (*dropped, *extraction.dropped))
-    return extraction, completion
+    return extraction
 
 
 def mine_session(
@@ -813,7 +943,9 @@ def mine_session(
     prompt is mined as a mine of its own: it reads the ledger as the prompts
     before it left it, appends what survives with a cost event that marks how
     far the session is mined, and gates. A failure therefore keeps what earlier
-    prompts covered, and the next run resumes after it."""
+    prompts covered, and the next run resumes after it. A reply that cannot be
+    read is asked for once more; then its events wait for a later run, which
+    asks only for that reply, up to LATER_TRIES times."""
     backend = backend or backends.backend_for(memory.cfg)
     result = MineResult(session_id, MineStatus.MINED)
     with memory.ledger.exclusive("miner"):
@@ -824,8 +956,17 @@ def mine_session(
         if not pending:
             why = "no events to mine since the last mine; use --force"
             return MineResult(session_id, MineStatus.NOTHING_NEW, why)
-        for window in windows(pending, memory.cfg.miner_events_max_chars, memory.cfg.miner_payload_chars):
-            if not _mine_window(memory, window, backend, result):
+        asks: list[tuple[tuple[Event, ...], tuple[str, ...]]] = []
+        owed = None if force else world.owed(session_id)
+        if owed is not None:
+            # The prompt whose reply could not be read, as it was asked.
+            last, _, replies = owed
+            cut = 1 + next(i for i, e in enumerate(pending) if e.id == last)
+            asks.append((tuple(pending[:cut]), replies))
+            pending = pending[cut:] if any(e.kind not in SESSION_MARKERS for e in pending[cut:]) else []
+        asks += [(w, REPLIES) for w in windows(pending, memory.cfg.miner_events_max_chars, memory.cfg.miner_payload_chars)]
+        for window, replies in asks:
+            if not _mine_window(memory, window, backend, result, replies):
                 break
     if result.appended:
         result.exported = export_skills(memory).to_json()
@@ -833,37 +974,64 @@ def mine_session(
 
 
 def _mine_window(
-    memory: Memory, window: tuple[Event, ...], backend: backends.Backend, result: MineResult
+    memory: Memory,
+    window: tuple[Event, ...],
+    backend: backends.Backend,
+    result: MineResult,
+    replies: tuple[str, ...] = REPLIES,
 ) -> bool:
-    """Mine the events of one prompt, append what survives and gate. Returns
-    False when the backend failed, which leaves these events unmined."""
+    """Mine the events of one prompt for `replies`, append what survives and
+    gate. Returns False when these events stay unmined: the backend failed, or
+    a reply could not be read and a later run asks for it again. What the
+    other reply held is kept at once, so a stated rule never waits for one.
+    Events an earlier run covered (`mine --force`) are never left for later."""
     world = memory.world()
     session_id = window[0].session_id
+    through = world.sessions[session_id].mined_through
+    covered = through is not None and world.position[window[-1].id] <= through
     view = view_of(world, session_id, memory.cfg, window)
     extraction: extract.Extraction | None = None
-    spent: list[backends.Completion] = []
+    out, unread, spent = EMPTY, [], []
     try:
-        if memory.cfg.miner_extract_rules:
-            extraction, asked = stated_rules(view, memory.cfg, backend, result)
-            if asked is not None:
-                spent.append(asked)
-        stated = tuple(f.rule.quote for f in extraction.rules) if extraction else ()
-        completion = backend(build_prompt(view, stated))
+        if "rules" in replies and memory.cfg.miner_extract_rules:
+            found = stated_rules(view, memory.cfg, backend, result, spent)
+            if isinstance(found, str):
+                if "lessons" not in replies and not any(c.text.strip() for c in spent):
+                    result.status, result.detail = MineStatus.NO_OUTPUT, "backend returned no output"
+                    return False
+                unread.append("rules")
+                result.status, result.detail = MineStatus.PARSE_ERROR, found
+                result.dropped.append(Drop("rule extractor", found))
+            else:
+                extraction = found
+        if "lessons" in replies:
+            stated = tuple(f.rule.quote for f in extraction.rules if not f.refused) if extraction else ()
+            lessons = _ask(backend, build_prompt(view, stated), parse_output, spent)
+            if lessons is None:
+                result.status, result.detail = MineStatus.NO_OUTPUT, "backend returned no output"
+                return False
+            if isinstance(lessons, str):
+                unread.append("lessons")
+                result.status, result.detail = MineStatus.PARSE_ERROR, lessons
+            else:
+                out = lessons
     except backends.BackendError as exc:
         result.status, result.detail = MineStatus.BACKEND_ERROR, str(exc)
         return False
-    if not completion.text.strip():
-        result.status, result.detail = MineStatus.NO_OUTPUT, "backend returned no output"
-        return False
-    spent.append(completion)
     tokens, seconds = sum(c.tokens for c in spent), sum(c.seconds for c in spent)
-    try:
-        out = parse_output(completion.text)
-    except ValueError as exc:
-        out = EMPTY
-        result.status, result.detail = MineStatus.PARSE_ERROR, str(exc)
+    before = world.sessions[session_id].unread.get(window[-1].id, (0, ()))[0]
+    gave_up = bool(unread) and not covered and before >= LATER_TRIES
+    if unread:
+        again = f"`rka-memory mine {session_id} --force` asks again"
+        result.unread = (
+            f"mined before, so no later run asks: {again}"
+            if covered
+            else f"given up after {before + 1} runs: {again}"
+            if gave_up
+            else f"left for a later run, try {before + 1} of {LATER_TRIES + 1}"
+        )
     events = plan(out, world, session_id, memory.cfg, result, extraction, view)
-    cost = _cost(session_id, tokens, seconds, through=window[-1].id)
+    cost = _cost(window, tokens, seconds, tuple(unread), gave_up)
     memory.append(*events, cost)
     result.tokens += tokens
     result.seconds += seconds
@@ -879,4 +1047,4 @@ def _mine_window(
         for m in memory.gate(session_id=session_id)
         if m.kind is Kind.RUNG_CHANGE
     ]
-    return True
+    return not unread or gave_up or covered

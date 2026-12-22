@@ -30,6 +30,7 @@ from rka_memory.domain import (
     State,
     collapse,
     integrity,
+    misquoted,
     testimony,
     quoted,
     standing,
@@ -120,7 +121,10 @@ def statement(made_by: Event | None, ev: Event, cfg: Config, world: World | None
     """The words a link quotes from the user message, or (under attested
     validation) the output of the user's check, that it cites, checked here
     against the logged event: (quote, standing), or None when the link quotes
-    nothing, misquotes, or quotes taint. Standing means the link also quotes
+    nothing, misquotes, quotes taint, or, in support of a record, quotes words
+    the user's own sentence turns round (`domain.misquoted`): "don't always X"
+    is not the user saying X. Against a record such words still count, since
+    demotion is the direction a gate may err in. Standing means the link also quotes
     words next to a user's rule that hold one of the configured standing
     phrases, such as "from now on"; a check's output is never standing."""
     if made_by is None:
@@ -140,11 +144,27 @@ def statement(made_by: Event | None, ev: Event, cfg: Config, world: World | None
         # The check runs the agent's code, which can print anything; only a
         # message the user declared for the check is the user's.
         return None
+    if user and made_by.payload.get("polarity") != Polarity.COUNTER.value and misquoted(text, said["quote"], cfg.gate.standing_phrases):
+        return None
     if user and attested and world is not None and taint(world, said["quote"], ev, cfg.ledger_dir / "blobs"):
         return None
     marker = said.get("marker")
     is_rule = user and isinstance(marker, str)
     return said["quote"], is_rule and standing(text, said["quote"], marker, cfg.gate.standing_phrases)
+
+
+def refusal(rec: RecordState, world: World, cfg: Config) -> str | None:
+    """Why the user's words this record is linked to do not make it their
+    rule, for the reason its label gives; None when nothing refuses them."""
+    for link in rec.links:
+        ev, said = world.events.get(link.event_id), world.events[link.via].payload.get("statement")
+        if ev is None or link.polarity is not Polarity.SUPPORT or not testimony(ev) or not isinstance(said, dict):
+            continue
+        quote = str(said.get("quote") or "")
+        why = misquoted(str(ev.payload.get("text") or ""), quote, cfg.gate.standing_phrases) or said.get("refused")
+        if why and collapse(quote) == collapse(rec.spec.content):
+            return f"not confirmed: {why}"
+    return None
 
 
 def declared_message(words: str, cfg: Config, world: World | None = None, ev: Event | None = None) -> str | None:

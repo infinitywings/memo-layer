@@ -15,7 +15,9 @@ When a session ends, rka-memory reads the user's messages for standing rules.
 A statement counts when all of these hold:
 
 - It is in one of the user's own messages, as they typed it.
-- It is between 12 and 400 characters.
+- It is between 12 and 400 characters. A Chinese, Japanese or Korean
+  character counts as two, so six are enough.
+- It is not a question, and the rest of its sentence does not negate it.
 - Within 200 characters of the rule, in the same message, there is a phrase
   that makes it standing: "from now on", "going forward", "always",
   "never", "every time", "whenever", "by default", "remember", "as a rule",
