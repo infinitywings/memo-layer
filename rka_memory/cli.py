@@ -362,7 +362,7 @@ def cmd_packet(args) -> int:
 
     world = mem.world()
     arm = args.arm or views.arm_for(clock_now().astimezone().date(), mem.cfg)
-    pkt = views.packet(world, mem.labels(world), mem.cfg, st, arm=arm, channel="preview")
+    pkt = views.packet(world, mem.labels(world), mem.cfg, st, arm=arm, channel="session_start")
     print(pkt.render() or f"(empty packet; arm={arm}, state={st.to_json()})")
     return 0
 

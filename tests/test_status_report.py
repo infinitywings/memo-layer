@@ -3,6 +3,7 @@ last outcome check failed on tests that are still pinned, the next session's
 start says which, in the runner's own sentences. It is the state of that
 check and no record's rung."""
 
+from rka_memory import cli
 from rka_memory.domain import Kind
 from rka_memory.kernel import views
 from rka_memory.service import Memory
@@ -30,6 +31,15 @@ def test_the_session_after_a_failed_check_is_told_which_pinned_test_failed(pinne
     delivered = [e for e in mem.ledger.read() if e.kind is Kind.PACKET_DELIVERED and e.session_id == "s2"][-1]
     assert (delivered.payload["status"], delivered.payload["record_ids"]) == (1, [])
     assert records(mem) == {SAID: "L1"}
+
+
+def test_the_packet_command_prints_what_the_next_session_starts_with(pinned, capsys, tmp_path):
+    session(capsys, pinned, tmp_path, "s1")
+    assert cli.main(["packet", "--cwd", str(pinned)]) == 0
+    printed = capsys.readouterr().out.strip()
+    out = fire(capsys, "SessionStart", {**base("s2", pinned, tmp_path), "source": "startup"})
+    assert printed.startswith(views.STATUS_HEADER)
+    assert out["hookSpecificOutput"]["additionalContext"].startswith(printed)
 
 
 def test_the_report_ends_when_the_check_passes(pinned, capsys, tmp_path):
