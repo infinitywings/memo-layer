@@ -196,6 +196,13 @@ def test_a_pin_leaves_out_a_test_file_an_agent_session_wrote(pinned, capsys, tmp
     assert (default["left_out"], "tests/test_agent.py" in default["files"]) == (["tests/test_agent.py"], False)
     asked = mem.pin_tests(str(pinned), include_agent_written=True).payload
     assert "tests/test_agent.py" in asked["files"] and asked["left_out"] == []
+    # Named are the tests the pin would have taken: no file that is no test, and none outside the paths the user gave.
+    source = {**s, "tool_name": "Write", "tool_use_id": "t2", "tool_input": {"file_path": str(pinned / "more.py"), "content": "X = 1\n"}}
+    fire(capsys, "PreToolUse", source)
+    (pinned / "more.py").write_text("X = 1\n")
+    fire(capsys, "PostToolUse", {**source, "tool_response": {"filePath": str(pinned / "more.py")}})
+    assert Memory.open().pin_tests(str(pinned)).payload["left_out"] == ["tests/test_agent.py"]
+    assert Memory.open().pin_tests(str(pinned), ("tests/test_calc.py",)).payload["left_out"] == []
     path.write_text("def test_mine():\n    assert 1 == 1  # the user took it over\n")
     assert "tests/test_agent.py" in mem.pin_tests(str(pinned)).payload["files"]
 

@@ -850,14 +850,15 @@ def pin_payload(root: Path, cfg: Config, only: Iterable[str] = (), leave_out: It
     and each Python test's name and literals. `only` limits the test files
     to those under the given project-relative paths; configuration is always
     pinned whole, since any of it can change what a test does. `leave_out`
-    names project-relative files the user did not write. A file too large
-    to keep is left out and listed, and so is a symbolic link or anything
-    that resolves outside the project: a pin's content is later copied where
-    the agent's code can read it, so it must be the project's own."""
+    names project-relative files the user did not write; those the pin would
+    have taken are listed. A file too large to keep is left out and listed,
+    and so is a symbolic link or anything that resolves outside the project:
+    a pin's content is later copied where the agent's code can read it, so
+    it must be the project's own."""
     from rka_memory.ledger import signals
 
     only = [PurePosixPath(p) for p in only]
-    skipped = set(leave_out)
+    leave_out, left_out = set(leave_out), []
     files: dict[str, str] = {}
     tests: dict[str, dict[str, list[str]]] = {}
     unkept: list[str] = []
@@ -865,9 +866,10 @@ def pin_payload(root: Path, cfg: Config, only: Iterable[str] = (), leave_out: It
     real = root.resolve()
     for path, found in sorted(snapshot(root, cfg).items()):
         rel = Path(path).relative_to(root).as_posix()
-        if rel in skipped:
-            continue
         if found["kind"] == "test" and only and not any(PurePosixPath(rel).is_relative_to(p) for p in only):
+            continue
+        if rel in leave_out:
+            left_out.append(rel)
             continue
         data = _own_bytes(Path(path), real)
         if data is None:
@@ -879,7 +881,7 @@ def pin_payload(root: Path, cfg: Config, only: Iterable[str] = (), leave_out: It
         files[rel] = signals._keep(data, cfg)
         if found["kind"] == "test" and rel.endswith(".py"):
             tests[rel] = pins.tests_in(data.decode("utf-8", errors="replace"))
-    return {"project": str(root), "files": files, "tests": tests, "left_out": sorted(skipped), "too_large": unkept,
+    return {"project": str(root), "files": files, "tests": tests, "left_out": left_out, "too_large": unkept,
             "links": links}
 
 
