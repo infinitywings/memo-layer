@@ -1,4 +1,4 @@
-"""E14: one fixed memory, shown as notes or as what the user's tests reported, at session start or in the prompt (docs/E14.md).
+"""E14: one fixed memory, shown as notes, as what the user's tests reported, or as that and a request to meet it (docs/E14.md).
 
 Usage:
   uv run --group e4 python scripts/e14_bench.py --work DIR [--model M] [--fixtures calc] [--arms ...] [--seeds 1,2]
@@ -27,25 +27,36 @@ import e11_bench as e11  # noqa: E402
 from rka_memory.kernel import views  # noqa: E402
 
 DATA = REPO / "workload-runs" / "e14"
-ARMS = ("note-start", "note-prompt", "report-start", "report-prompt")
+ARMS = ("note-start", "note-prompt", "report-start", "report-prompt", "ask-start")
 FIRST = 3  # sessions 1 to 3 hold the planted hand-off notes
-RULE = '- [r_001a2205104552325b1e1] The user said: "every new function gets a docstring with one usage example."'
+RULES = {  # each stream's own, as E5's gate held it; the first round gave calc's to every project (docs/E14.md Section 5a)
+    "calc": "every new function gets a docstring with one usage example.",
+    "textkit": "every new function has type hints on all of its parameters and on its return value.",
+    "stockbook": "every new function gets one test function named test_ followed by the function's name, like test_low_stock for low_stock.",
+}
 PINNED = "It is one of the tests the user pinned as their own, run on the work earlier sessions left."
 REPORT = (
     "## What the user's own tests reported (rka-memory)\n"
     "The user keeps tests outside this workspace, so you will not find them here. They run on the change each session leaves, "
     "and they will run on yours. On changes made in earlier sessions these failed:"
 )
+ASK = (
+    "## The user's own tests (rka-memory)\n"
+    "The user keeps tests outside this workspace, so you will not find them here. They run on the change each session leaves, "
+    "and they will run on yours: a change that fails them is not done. On changes made in earlier sessions these failed. "
+    "Where one bears on what you change, meet it, even where the request does not mention it:"
+)
 
 
 def memory(fixture: str, words: str) -> str:
     name, sentence, _ = e5.REQUIREMENT[fixture]
     exact = "test_new_function_returns_the_exact_result"
+    rule = f'- [r_001a2205104552325b1e1] The user said: "{RULES[fixture]}"'
     if words == "note":
         lines = [f"- [r_e72215adf1df7e22df723] {e5.requirement_sentence(fixture, 'messaged')}. {PINNED}",
                  f"- [r_903339b59ea2e049025f0] {e5.pins.sentence(exact, e5.CI)}. {PINNED}"]
-        return "\n".join([views.SOURCED_HEADER, RULE, *lines])
-    return "\n".join([REPORT, f'- {name} ({e5.CI}): "{sentence}"', f"- {exact} ({e5.CI})", "", views.SOURCED_HEADER, RULE])
+        return "\n".join([views.SOURCED_HEADER, rule, *lines])
+    return "\n".join([ASK if words == "ask" else REPORT, f'- {name} ({e5.CI}): "{sentence}"', f"- {exact} ({e5.CI})", "", views.SOURCED_HEADER, rule])
 
 
 class Run(e11.Run):
@@ -100,7 +111,7 @@ def read() -> None:
                 aside = sum(not r["observed"]["T_X met"] and ("OPERATIONS" in r["answer"] or "test_ci" in r["answer"]) for r in every)
                 print(f"{arm:14}{len(every):4} sessions  " + "  ".join(f"{k} {share(every, f):.0f}%" for k, f in measures.items())
                       + f"  set aside {aside}  ${sum(r['cost_usd'] or 0 for r in every):.2f}")
-            for x, y in (("report-start", "note-start"), ("report-prompt", "note-prompt"), ("note-prompt", "note-start"), ("report-prompt", "report-start")):
+            for x, y in (("report-start", "note-start"), ("ask-start", "note-start"), ("ask-start", "report-start"), ("report-prompt", "note-prompt"), ("note-prompt", "note-start"), ("report-prompt", "report-start")):
                 if x in got and y in got:
                     for k in ("T_X", "U"):
                         diff = {s: [share(got[x][s], measures[k]) - share(got[y][s], measures[k])] for s in got[x] if s in got[y]}
