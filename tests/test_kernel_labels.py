@@ -2,6 +2,8 @@
 
 import random
 
+import pytest
+
 from ledger_builder import Ledger, cfg
 from rka_memory.domain import FieldConstraint, RecordKind, Scope
 from rka_memory.kernel.labels import label
@@ -27,6 +29,7 @@ def supported_in(lg: Ledger, record_id: str, session: str, deliver: tuple[str, .
     lg.end(session)
 
 
+@pytest.mark.threshold
 def test_a_fact_grounded_before_any_delivery_reaches_l2():
     lg = Ledger()
     lg.start("s1", **UV)
@@ -37,6 +40,7 @@ def test_a_fact_grounded_before_any_delivery_reaches_l2():
     assert rungs(lg) == {"r_fact": "L2"}
 
 
+@pytest.mark.threshold
 def test_support_from_sessions_that_received_the_fact_is_not_independent():
     lg = Ledger()
     lg.start("s1", **UV)
@@ -50,6 +54,7 @@ def test_support_from_sessions_that_received_the_fact_is_not_independent():
     assert [why for _, why in lab.set_aside] == ["not independent: the record or a dependent was in context"] * 2
 
 
+@pytest.mark.threshold
 def test_support_produced_while_a_dependent_or_another_version_was_in_context_is_not_independent():
     lg = Ledger()
     lg.start("s1", **UV)
@@ -123,6 +128,7 @@ def test_a_users_reject_withdraws_the_record_and_its_dependents_but_not_an_affir
     assert labels_of(lg).withdrawn == frozenset()
 
 
+@pytest.mark.threshold
 def test_a_model_linked_counter_demotes_its_target_and_never_cascades():
     lg = Ledger()
     lg.start("s1", **UV)
@@ -143,6 +149,7 @@ def test_a_model_linked_counter_demotes_its_target_and_never_cascades():
     assert labs.by_id["r_dep"].rung.value == "L2"
 
 
+@pytest.mark.threshold
 def test_a_miner_linked_standing_statement_demotes_but_never_withdraws():
     lg = Ledger()
     lg.start("s1", **UV)
@@ -162,6 +169,7 @@ def test_a_miner_linked_standing_statement_demotes_but_never_withdraws():
     assert [labs.by_id[r].rung.value for r in ("r_root", "r_dep")] == ["L1", "L2"]
 
 
+@pytest.mark.threshold
 def test_a_record_learned_under_a_withdrawn_one_needs_support_from_outside_its_influence():
     lg = Ledger()
     lg.start("s1", **UV)
@@ -286,6 +294,7 @@ def with_model_proposals(rng: random.Random, sessions: int = 10):
     return lg.events, ablated, model_ids, lg.clock
 
 
+@pytest.mark.threshold
 def test_model_proposals_never_enlarge_the_deliverable_set():
     changed = 0
     for seed in range(200):

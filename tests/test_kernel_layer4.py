@@ -3,7 +3,13 @@ with paraphrases (4.4), artifact influence (4.3), check modification (8.1),
 runner-owned checks (8.2, 7.2) and randomized trials (5.3) with the
 parameters the PI approved (q = 0.5, m = 3; a one-sided Fisher test at
 alpha = 0.05 replaced the margin delta = 1/3 after the trial-ceiling study).
+
+The module runs under threshold validation: a fact that support can validate,
+and the fixed-size trial, exist only there. The default's routes are in
+tests/test_attested_routes.py and tests/test_sequential_trials.py.
 """
+
+import pytest
 
 from ledger_builder import Ledger, cfg
 from rka_memory.domain import RecordKind, State
@@ -12,6 +18,8 @@ from rka_memory.kernel.labels import label
 from rka_memory.kernel.trials import candidates, coin
 from rka_memory.kernel.views import packet
 from rka_memory.world import project
+
+pytestmark = pytest.mark.threshold
 
 UV = dict(project="/p/app", toolchain="uv", task_class="coding", model_id="m1", user_context="default")
 

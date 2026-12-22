@@ -10,6 +10,9 @@ target, unless the user affirmed the target. A decision is in
 force in the session that made it and deliverable only once the user
 affirms it; retracting it withdraws what depends on or implements it and
 withholds what was learned under it.
+
+A pending restriction withholds only under threshold validation, and only
+there does support alone make a fact valid; those tests are marked.
 """
 
 import random
@@ -42,7 +45,8 @@ def delivered(lg: Ledger, state: dict = UV) -> tuple[str, ...]:
     return packet(world, label(world, cfg(), lg.clock), cfg(), State(**state), arm="gated", channel="session_start").record_ids
 
 
-def validated(lg: Ledger, rid: str, first: str, second: str, state: dict = UV, **spec) -> None:
+def grounded(lg: Ledger, rid: str, first: str, second: str, state: dict = UV, **spec) -> None:
+    """Passing tests in two sessions: valid under threshold validation, a hypothesis under the default."""
     lg.start(first, **state)
     lg.propose(first, rid, **spec)
     lg.link(rid, lg.test(first, True))
@@ -50,6 +54,12 @@ def validated(lg: Ledger, rid: str, first: str, second: str, state: dict = UV, *
     lg.start(second, **state)
     lg.link(rid, lg.test(second, True))
     lg.end(second)
+
+
+def validated(lg: Ledger, rid: str, first: str, second: str, state: dict = UV, **spec) -> None:
+    """A record the user confirmed: valid under either rule."""
+    grounded(lg, rid, first, second, state, **spec)
+    lg.confirm("cli", rid)
 
 
 def stated_rule(lg: Ledger, rid: str, session: str = "s0") -> None:
@@ -70,7 +80,7 @@ def test_a_users_qualification_is_valid_at_once_and_trails_its_target():
     assert rr(lg, "r_q") == ("L2", "written by the user")
     world = project(lg.events)
     view = packet(world, label(world, cfg(), lg.clock), cfg(), State(**UV), arm="gated", channel="session_start")
-    assert view.render().endswith("### Amendments to the records above\n- [r_q] (on r_a) only when b is zero")
+    assert view.render().endswith("\n- [r_q] (on r_a) only when b is zero (Source: the user confirmed it.)")
 
 
 def test_a_users_replacement_retires_the_old_rule_until_the_user_retracts_the_new_one():
@@ -81,7 +91,7 @@ def test_a_users_replacement_retires_the_old_rule_until_the_user_retracts_the_ne
     assert delivered(lg) == ("r_new",)
     lg.start("s1", **UV)
     lg.deliver("s1", "r_new")
-    lg.link("r_new", lg.user_msg("s1", "that is wrong"), "counter")
+    lg.link("r_new", lg.user_msg("s1", "that is wrong"), "counter", statement={"quote": "that is wrong"})
     lg.end("s1")
     assert rr(lg, "r_new")[0] == "L1"
     assert rr(lg, "r_old")[0] == "L4"
@@ -90,6 +100,7 @@ def test_a_users_replacement_retires_the_old_rule_until_the_user_retracts_the_ne
     assert delivered(lg) == ("r_old",)
 
 
+@pytest.mark.threshold
 def test_a_users_correction_retires_the_old_wording_and_its_dependents_follow_the_new_one():
     lg = Ledger()
     validated(lg, "r_a", "s1", "s2", content="calc.py has four functions")
@@ -129,9 +140,10 @@ def test_a_close_ends_a_record_where_a_condition_holds_and_keeps_it_elsewhere():
     assert rr(lg, "r_a")[0] == "L2"
 
 
+@pytest.mark.threshold
 def test_defeating_an_evidence_link_takes_its_support_away():
     lg = Ledger()
-    validated(lg, "r_a", "s1", "s2", content="calc.py has four functions")
+    grounded(lg, "r_a", "s1", "s2", content="calc.py has four functions")
     link = next(e for e in reversed(lg.events) if e.kind.value == "evidence_linked")
     lg.amend("cli", "defeat", "r_a", link=link.id)
     assert rr(lg, "r_a") == ("L1", "independent grounding below threshold")
@@ -152,7 +164,7 @@ def restricted(lg: Ledger, failure: str | None = None, target_in_s3: bool = True
     """r_a is a valid fact. In s3 it is delivered, unless `target_in_s3` is
     false, and the miner proposes r_q restricting it, citing a passing test
     of s3. s3 then fails as `failure` says, or ends well."""
-    validated(lg, "r_a", "s1", "s2", content="calc.divide raises ValueError")
+    grounded(lg, "r_a", "s1", "s2", content="calc.divide raises ValueError")
     if target_affirmed:
         lg.confirm("cli", "r_a")
     lg.start("s3", **UV)
@@ -165,6 +177,7 @@ def restricted(lg: Ledger, failure: str | None = None, target_in_s3: bool = True
     lg.end("s3")
 
 
+@pytest.mark.threshold
 def test_a_restriction_citing_only_a_session_that_went_well_withholds_nothing():
     """In the live unseen-requirement run (RKA jrn_01M7HNN1J4QQ48HM9PYASSPCW0)
     two refinements that only added detail, citing sessions that passed the
@@ -177,6 +190,7 @@ def test_a_restriction_citing_only_a_session_that_went_well_withholds_nothing():
     assert delivered(lg) == ("r_a",)
 
 
+@pytest.mark.threshold
 @pytest.mark.parametrize("failure", sorted(FAILURES))
 def test_a_restriction_citing_a_failed_session_that_had_its_target_withholds_it_until_withdrawn(failure):
     lg = Ledger()
@@ -188,12 +202,14 @@ def test_a_restriction_citing_a_failed_session_that_had_its_target_withholds_it_
     assert delivered(lg) == ("r_a",)
 
 
+@pytest.mark.threshold
 def test_a_failed_session_that_never_had_the_target_withholds_nothing():
     lg = Ledger()
     restricted(lg, "last test failed", target_in_s3=False)
     assert delivered(lg) == ("r_a",)
 
 
+@pytest.mark.threshold
 def test_a_failed_session_the_restriction_does_not_cite_withholds_nothing():
     lg = Ledger()
     restricted(lg)
@@ -204,6 +220,7 @@ def test_a_failed_session_the_restriction_does_not_cite_withholds_nothing():
     assert delivered(lg) == ("r_a",)
 
 
+@pytest.mark.threshold
 def test_a_validated_restriction_is_delivered_with_its_target():
     lg = Ledger()
     restricted(lg, "last test failed")
@@ -213,12 +230,13 @@ def test_a_validated_restriction_is_delivered_with_its_target():
     assert delivered(lg) == ("r_a", "r_q")
 
 
+@pytest.mark.threshold
 def test_a_restriction_never_withholds_what_the_user_affirmed_and_one_without_evidence_withholds_nothing():
     lg = Ledger()
     restricted(lg, "last test failed", target_affirmed=True)
     assert delivered(lg) == ("r_a",)
     lg = Ledger()
-    validated(lg, "r_a", "s1", "s2", content="calc.divide raises ValueError")
+    grounded(lg, "r_a", "s1", "s2", content="calc.divide raises ValueError")
     lg.start("s3", **UV)
     lg.deliver("s3", "r_a")
     lg.propose("s3", "r_q", content="only when b is zero", refines=("r_a",))
@@ -274,7 +292,7 @@ def decided(lg: Ledger) -> None:
     lg.deliver("s2", "d_db", "r_kept")
     lg.link("r_learned", lg.test("s2", True))
     lg.end("s2")
-    validated(lg, "r_nbr", "s3", "s4", content="calc.py has four functions")
+    grounded(lg, "r_nbr", "s3", "s4", content="calc.py has four functions")
 
 
 def test_a_decision_is_deliverable_only_once_the_user_affirms_it():
@@ -287,9 +305,12 @@ def test_a_decision_is_deliverable_only_once_the_user_affirms_it():
     assert rr(lg, "d_db") == ("L2", "user confirmed")
     world = project(lg.events)
     view = packet(world, label(world, cfg(), lg.clock), cfg(), State(**UV), arm="gated", channel="session_start")
-    assert view.render().splitlines()[2:] == ["- [d_db] Decided: Store results in SQLite. Instead of: Postgres. Because: no server to run."]
+    assert view.render().splitlines()[2:] == [
+        '- [d_db] Note: "Decided: Store results in SQLite. Instead of: Postgres. Because: no server to run." (Source: the user confirmed it.)'
+    ]
 
 
+@pytest.mark.threshold
 def test_retracting_a_decision_withdraws_what_implements_it_and_withholds_what_was_learned_under_it():
     lg = Ledger()
     decided(lg)
@@ -303,6 +324,7 @@ def test_retracting_a_decision_withdraws_what_implements_it_and_withholds_what_w
     assert labs.by_id["r_nbr"].rung.value == "L2"
 
 
+@pytest.mark.threshold
 def test_the_impact_preview_names_what_a_retraction_would_withdraw_withhold_and_keep():
     lg = Ledger()
     decided(lg)
@@ -318,6 +340,7 @@ def test_the_impact_preview_names_what_a_retraction_would_withdraw_withhold_and_
     assert labels_of(lg).by_id["d_db"].rung.value == "L2"
 
 
+@pytest.mark.threshold
 def test_model_proposals_never_enlarge_the_deliverable_set_with_restrictions_and_versions():
     changed = withheld = 0
     for seed in range(200):

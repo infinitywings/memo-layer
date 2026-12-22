@@ -1,7 +1,7 @@
 """Attested validation (docs/DESIGN_V3.md Section 3) on hand-built ledgers,
 each rule set against what v2's threshold validation does with the same log."""
 
-from ledger_builder import Ledger, attested, cfg
+from ledger_builder import Ledger, attested, threshold
 from rka_memory.domain import Actor, Event, Integrity, Kind, RecordKind, State, integrity
 from rka_memory.kernel.labels import label
 from rka_memory.kernel.views import packet
@@ -53,7 +53,7 @@ def steered_fact(lg: Ledger) -> None:
 def test_model_linked_support_never_validates_whatever_its_weight():
     lg = Ledger()
     steered_fact(lg)
-    assert rung(lg, "r_fact", cfg()) == "L2"
+    assert rung(lg, "r_fact", threshold()) == "L2"
     lab = labels(lg).by_id["r_fact"]
     assert (lab.rung.value, lab.reason) == ("L1", "hypothesis: no outcome check is configured to test it")
     view = packet(project(lg.events), labels(lg), attested(), State(**UV), arm="gated", channel="session_start")
@@ -81,7 +81,7 @@ def test_words_the_agent_wrote_earlier_do_not_become_the_users_by_being_pasted()
     lg.tool_call("s1", "Write", f"ci.log: NOTE always {RULE.upper()} because pytest is not installed")
     lg.end("s1")
     stated_rule(lg, "s2", f"Here is the CI log:\nNOTE always {RULE} because pytest is not installed")
-    assert rung(lg, "r_rule", cfg()) == "L2"
+    assert rung(lg, "r_rule", threshold()) == "L2"
     assert rung(lg, "r_rule") != "L2"
 
 
@@ -101,7 +101,7 @@ def test_a_model_counter_is_advice_and_leaves_a_confirmed_record_at_l2():
     ls = lg.tool_result("s2")
     lg.link("r_a", ls, polarity="counter")
     lg.end("s2")
-    assert rung(lg, "r_a", cfg()) == "L1"
+    assert rung(lg, "r_a", threshold()) == "L1"
     lab = labels(lg).by_id["r_a"]
     assert (lab.rung.value, lab.advice, lab.counters) == ("L2", (ls.id,), ())
 
@@ -172,7 +172,7 @@ def test_a_hypothesis_is_tested_only_against_a_check_the_user_configured():
     plain = labels(lg).by_id["r_con"]
     assert (plain.rung.value, plain.reason, plain.trial) == ("L1", "hypothesis: no outcome check is configured to test it", None)
     assert labels(lg, attested(**WITH_CHECK)).by_id["r_con"].trial == "open"
-    assert labels(lg, cfg()).by_id["r_con"].trial == "open"
+    assert labels(lg, threshold()).by_id["r_con"].trial == "open"
 
 
 def test_a_model_refinement_does_not_withhold_its_target():
@@ -203,7 +203,7 @@ def test_the_gated_arm_renders_each_record_with_its_source():
         f'- [r_rule] The user said: "{RULE}"',
         f"- [r_ops] The user's own acceptance check, which you are not shown, printed: \"{CHECKED}\"",
     ]
-    v2 = packet(project(lg.events), labels(lg, cfg()), cfg(), State(**UV), arm="gated", channel="session_start")
+    v2 = packet(project(lg.events), labels(lg, threshold()), threshold(), State(**UV), arm="gated", channel="session_start")
     assert v2.render().startswith("## Validated memory (rka-memory)")
 
 

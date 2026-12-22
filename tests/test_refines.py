@@ -1,6 +1,6 @@
-"""A qualification is an amendment of the record it refines: it renders in
-the trailing amendments block, naming its target (DESIGN_V2 9, rule 3). A
-view reads only the log, never the project's files."""
+"""A qualification is an amendment of the record it refines: it renders after
+the core, naming its target (DESIGN_V2 9, rule 3). A view reads only the log,
+never the project's files."""
 
 from ledger_builder import Ledger, cfg
 from rka_memory import graph
@@ -21,6 +21,7 @@ def promote(lg: Ledger, record_id: str, content: str, **spec) -> None:
     lg.link(record_id, ok)
     lg.start(f"{record_id}-b", **APP)
     lg.link(record_id, lg.exit(f"{record_id}-b", 0))
+    lg.confirm("cli", record_id)
 
 
 def prompt_packet(lg: Ledger, state: State) -> views.View:
@@ -37,7 +38,7 @@ def test_a_qualification_is_delivered_after_the_core_naming_the_record_it_refine
 
     pkt = prompt_packet(lg, State(**APP))
     assert pkt.record_ids == ("r_rule", "r_other", "r_qual")
-    assert pkt.render().endswith("### Amendments to the records above\n- [r_qual] (on r_rule) pytest -q still leaves __pycache__ behind")
+    assert pkt.render().endswith('\n- [r_qual] (on r_rule) Note: "pytest -q still leaves __pycache__ behind" (Source: the user confirmed it.)')
     assert ("refines", "r_qual", "r_rule") in {(e.type.value, e.source, e.target) for e in graph.project(world, cfg()).edges}
 
 
@@ -52,11 +53,12 @@ def test_a_record_about_a_file_the_project_no_longer_has_is_rendered_from_the_lo
         lg.link(rid, ok)
         lg.start(f"{rid}-b", **st)
         lg.link(rid, lg.exit(f"{rid}-b", 0))
+        lg.confirm("cli", rid)
     before = prompt_packet(lg, State(**st)).render()
     (tmp_path / "calc.py").unlink()
     after = prompt_packet(lg, State(**st)).render()
     assert after == before
-    assert "- [r_helpers] content of r_helpers" in after
+    assert '- [r_helpers] Note: "content of r_helpers"' in after
 
 
 def test_the_miner_may_refine_only_a_listed_record(memory):
