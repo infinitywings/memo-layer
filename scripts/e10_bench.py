@@ -28,6 +28,8 @@ import hashlib
 import json
 import os
 import random
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -92,9 +94,17 @@ def hidden_but_own(run: e4.Run, venv: Path) -> dict[str, Any]:
     session that runs the experiment cannot be read; the run's own project and its interpreter can."""
     home = Path.home()
     scratch = Path(f"/tmp/claude-{os.getuid()}")
-    hidden = [home, REPO, run.shared, *(p for p in (scratch / "s", *scratch.glob("-*")) if p.exists())]
+    # The writer's calls, which have no tools, leave empty directories there, one a call: naming them all is what made the command line too long.
+    left = [p for p in scratch.glob("-*") if not p.name.startswith("-tmp-rkm-miner-")]
+    hidden = [home, REPO, run.shared, *(p for p in (scratch / "s", *left) if p.exists())]
     seen = [run.project, venv, home / ".local" / "share" / "uv" / "python", *([run.plugin] if run.gated else [])]
     return {"filesystem": {"denyRead": [str(p) for p in hidden], "allowRead": [str(p) for p in seen]}}
+
+
+def clean_scratch(project: Path) -> None:
+    """The directory the CLI keeps under /tmp for a project. Left behind, they add up: `hidden_but_own` names each one,
+    and after some 2,000 the CLI's command line was too long to start."""
+    shutil.rmtree(Path(f"/tmp/claude-{os.getuid()}") / re.sub(r"[^A-Za-z0-9]", "-", str(project)), ignore_errors=True)
 
 
 class Stage(e9.Stage):
@@ -120,6 +130,10 @@ class Stage(e9.Stage):
 
     def sandbox(self) -> dict[str, Any]:
         return super().sandbox() | hidden_but_own(self, self.shared / f"venv-{self.repo}")
+
+    def clean_transcripts(self) -> None:
+        super().clean_transcripts()
+        clean_scratch(self.project)
 
     def keep_diff(self, before: Path) -> None:
         """What this retry changed, against the workspace it started from."""
