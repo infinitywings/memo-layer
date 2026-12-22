@@ -11,10 +11,14 @@ from rka_memory.domain import DELIVERABLE, clock_now, printable
 from pathlib import Path
 
 
-def _memory():
+def _memory(tolerant: bool = False):
+    from rka_memory import config as config_mod
     from rka_memory.service import Memory
 
-    return Memory.open()
+    cfg = config_mod.load_tolerant()
+    if cfg.mistakes and not tolerant:
+        raise SystemExit(f"rka-memory: {config_mod.user_config_path()}: {'; '.join(cfg.mistakes)}")
+    return Memory.open(cfg)
 
 
 def _print(obj) -> None:
@@ -43,7 +47,8 @@ class _Version(argparse.Action):
 def cmd_hook(args) -> int:
     from rka_memory.ledger import hooks
 
-    return hooks.main(args.event, sys.stdin.read(), agent=args.agent)
+    # JSON is UTF-8 whatever the locale says, and one bad byte must not cost the call.
+    return hooks.main(args.event, sys.stdin.buffer.read().decode("utf-8", errors="replace"), agent=args.agent)
 
 
 def cmd_gate(args) -> int:
@@ -53,6 +58,7 @@ def cmd_gate(args) -> int:
 
 
 def cmd_mine(args) -> int:
+    from rka_memory.ledger import health
     from rka_memory.miner import backends, miner
 
     mem = _memory()
@@ -60,7 +66,7 @@ def cmd_mine(args) -> int:
         backend = backends.backend_for(mem.cfg)
     except ValueError as exc:
         return _fail(exc)
-    result = miner.mine_session(mem, args.session_id, force=args.force, backend=backend)
+    result = health.mine(mem, args.session_id, force=args.force)
     _print(result.to_json())
     if result.status in (miner.MineStatus.MINED, miner.MineStatus.NOTHING_NEW):
         return 0
@@ -431,7 +437,7 @@ def cmd_workload_run(args) -> int:
 def cmd_doctor(args) -> int:
     from rka_memory import doctor
 
-    print("\n".join(doctor.report(_memory())))
+    print("\n".join(doctor.report(_memory(tolerant=True))))
     return 0
 
 

@@ -15,8 +15,9 @@ rka-memory doctor 2>/dev/null || ~/.local/share/rka-memory/memo-layer/bin/rka-me
 ```
 
 Read its lines against the table in `references/symptoms.md` and tell the
-user what it shows and what to do. Do not read `~/.rka-memory` yourself: a
-hook denies it, and the error log can quote session content. When the user
+user what it shows and what to do. Do not read `~/.rka-memory` yourself, by
+any route: a hook denies calls that name it, but not every search that
+reaches it, and the error log can quote session content. When the user
 needs a log, ask them to open it.
 
 ## Facts to give when asked
@@ -44,7 +45,8 @@ needs a log, ask them to open it.
 - **What the plugin install does not protect.** Your shell commands could
   still reach `~/.rka-memory` by a route the hook does not recognize. The
   hardened install (`rka-memory install-hooks --harden`, in the project's
-  docs/MANUAL.md) adds an OS sandbox rule in Claude Code that closes it.
+  docs/MANUAL.md) adds an OS sandbox rule in Claude Code that stops such
+  writes. Your commands could still read the log there.
 - **Uninstall.** The "Uninstall" section of INSTALL.md in
   `~/.local/share/rka-memory/memo-layer/`. The ledger stays unless the user
   deletes it; it is everything rka-memory has learned.

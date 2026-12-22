@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from fnmatch import fnmatch
 from pathlib import Path, PurePosixPath
 
-from rka_memory import pins
+from rka_memory import fingerprint, pins
 from rka_memory.config import Config
 from rka_memory.domain import (
     FUZZY_FIELDS,
@@ -232,6 +232,18 @@ def _stored(ev: Event, blobs: Path | None) -> str:
     return " ".join(out)
 
 
+def _marks(ev: Event, blobs: Path | None) -> frozenset[bytes] | None:
+    """The marks of a file whose content may not be copied, or None when the
+    event names none that can be read."""
+    digest = ev.payload.get("marks")
+    if blobs is None or not isinstance(digest, str) or not digest:
+        return None
+    try:
+        return fingerprint.read((blobs / digest).read_bytes())
+    except (OSError, ValueError):
+        return None
+
+
 def _project(world: World, ev: Event) -> str | None:
     session = world.sessions.get(ev.session_id)
     return session.state.project if session is not None else None
@@ -254,7 +266,8 @@ def taint(world: World, quote: str, before: Event, blobs: Path | None = None) ->
             (
                 world.position[ev.id],
                 _project(world, ev),
-                bool(ev.payload.get("unstored")),
+                (marks := _marks(ev, blobs)),
+                bool(ev.payload.get("unstored")) or (marks is None and "marks" in ev.payload),
                 collapse(" ".join([*_strings(ev.payload), _stored(ev, blobs)])).lower(),
             )
             for ev in world.events.values()
@@ -266,8 +279,8 @@ def taint(world: World, quote: str, before: Event, blobs: Path | None = None) ->
         cache[key] = bool(key[0]) and any(
             pos < at
             and (project is None or here is None or project == here)
-            and (unknown or key[0] in text)
-            for pos, project, unknown, text in cache["texts"]
+            and (unknown or key[0] in text or (marks is not None and fingerprint.may_hold(marks, key[0])))
+            for pos, project, marks, unknown, text in cache["texts"]
         )
     return cache[key]
 
