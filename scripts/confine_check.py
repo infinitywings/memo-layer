@@ -6,7 +6,8 @@ A pinned test must pass on good code and fail on bad code, and inside the
 confinement it must find no network and no file of the home directory, and
 leave nothing outside its copy. The unit tests of the macOS profile only
 read its text, so continuous integration runs this. Everything it writes is
-in a temporary directory; it reads no log of yours.
+in a temporary directory in your home directory, because that is what has to
+be hidden; it reads no log of yours.
 
 Usage: uv run python scripts/confine_check.py
 """
@@ -72,7 +73,7 @@ def main() -> int:
         print(f"cannot run: {why}")
         return 1
     # A listener that is there for certain, so that only the confinement can refuse the connection.
-    with tempfile.TemporaryDirectory() as tmp, socket.create_server(("127.0.0.1", 0)) as listening:
+    with tempfile.TemporaryDirectory(dir=Path.home(), prefix="rka-memory-check-") as tmp, socket.create_server(("127.0.0.1", 0)) as listening:
         home = Path(tmp).resolve() / "home"
         root = home / "proj"
         (root / "tests").mkdir(parents=True)
