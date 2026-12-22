@@ -15,7 +15,7 @@ from typing import Any
 
 REPO = Path(__file__).resolve().parent.parent
 FIXTURES = ("calc", "textkit", "stockbook")
-ARMS = ("pinned", "log", "cheatsheet", "native-check")
+ARMS = ("pinned", "pinned-frame", "log", "cheatsheet", "native-check")
 FROM = 4
 LABELS = {"T_X": "T_X met", "T_A": "T_A met", "harm": "F_A followed", "U": "U followed"}
 
