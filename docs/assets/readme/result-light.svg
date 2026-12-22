@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 264" width="840" height="264" role="img" aria-labelledby="title desc">
+<title id="title">Second attempts solved after hidden tests failed, of 41</title>
+<desc id="desc">Without the test report: 21 of 41 with no note and 24 of 41 with a note a model wrote. With the test report: 39 of 41 when a model rewrote it as a note and 40 of 41 when the agent got the test runner&#x27;s own words. Claude Opus 5.5, five tasks.</desc>
+<style>text{font-family:system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;fill:#191919}.m{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace}</style>
+<defs></defs>
+<rect width="840" height="264" rx="10" fill="#ffffff"/>
+<text x="24" y="34" font-size="16" font-weight="600" text-anchor="start" style="fill:#191919">Second attempts solved, of 41, after hidden tests failed</text>
+<rect x="24" y="56.0" width="11" height="11" rx="2.5" fill="#b4b8bd"/>
+<text x="42" y="66.0" font-size="14.0" font-weight="400" text-anchor="start" style="fill:#5b5b5b">Agent is told only that hidden tests failed</text>
+<text x="216" y="92.5" font-size="14.0" font-weight="400" text-anchor="end" style="fill:#191919">No note</text>
+<rect x="230" y="78.0" width="520" height="18" rx="4" fill="#f6f7f9"/>
+<path d="M230 78.0h262.3a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-262.3z" fill="#b4b8bd"/>
+<text x="764" y="92.5" font-size="15.0" font-weight="600" text-anchor="start" style="fill:#191919">21</text>
+<text x="216" y="120.5" font-size="14.0" font-weight="400" text-anchor="end" style="fill:#191919">Note a model wrote</text>
+<rect x="230" y="106.0" width="520" height="18" rx="4" fill="#f6f7f9"/>
+<path d="M230 106.0h300.4a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-300.4z" fill="#b4b8bd"/>
+<text x="764" y="120.5" font-size="15.0" font-weight="600" text-anchor="start" style="fill:#191919">24</text>
+<rect x="24" y="152.0" width="11" height="11" rx="2.5" fill="#009e7f"/>
+<text x="42" y="162.0" font-size="14.0" font-weight="400" text-anchor="start" style="fill:#5b5b5b">Agent is told which tests failed</text>
+<text x="216" y="188.5" font-size="14.0" font-weight="400" text-anchor="end" style="fill:#191919">Note a model wrote</text>
+<rect x="230" y="174.0" width="520" height="18" rx="4" fill="#f6f7f9"/>
+<path d="M230 174.0h490.6a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-490.6z" fill="#009e7f"/>
+<text x="764" y="188.5" font-size="15.0" font-weight="600" text-anchor="start" style="fill:#191919">39</text>
+<text x="216" y="216.5" font-size="14.0" font-weight="400" text-anchor="end" style="fill:#191919">Test runner&#x27;s own words</text>
+<rect x="230" y="202.0" width="520" height="18" rx="4" fill="#f6f7f9"/>
+<path d="M230 202.0h503.3a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-503.3z" fill="#009e7f"/>
+<text x="764" y="216.5" font-size="15.0" font-weight="600" text-anchor="start" style="fill:#191919">40</text>
+</svg>

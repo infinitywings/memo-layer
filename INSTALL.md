@@ -7,8 +7,9 @@ skip a check because the step that came before it printed no error.
 
 rka-memory records what happens in agent sessions in a local ledger
 (`~/.rka-memory/ledger.jsonl`). A lesson reaches the agent only after
-evidence the agent did not write supports it: test results, exit codes,
-the user's own edits and words. Sessions in every installed agent share
+the user states or confirms it, the user's own check reports it in two
+sessions, or it passes a randomized trial scored by that check. The agent's
+own test runs and tool output can only suggest one. Sessions in every installed agent share
 one ledger.
 
 | Agent | What this release installs | Learns from its sessions | Receives memory |
@@ -87,8 +88,10 @@ grep -l "rka-memory hook" ~/.claude/settings.json 2>/dev/null
 If that prints a file name, **Stop**: tell the user rka-memory is already
 installed through settings hooks, and that keeping both records events
 twice. Offer to remove the settings hooks with
-`rka-memory install-hooks --settings ~/.claude/settings.json --uninstall`
-and continue only if the user agrees.
+`rka-memory install-hooks --settings ~/.claude/settings.json --uninstall --command-path <path>`,
+where `<path>` is the text before ` hook ` in that file's hook commands
+(`~/.local/bin/rka-memory` for the hardened install in docs/MANUAL.md). Check
+that it prints `"changed": true`. Continue only if the user agrees.
 
 Then:
 
@@ -214,9 +217,11 @@ the background when a session ends.
     backend: none
   ```
 
-- **Giving a verdict.** In Claude Code or Codex, the user types one of these
-  as the whole prompt; it is recorded as the user's verdict and never
-  reaches the model:
+- **Giving a verdict.** In Claude Code, the user types one of these as the
+  whole prompt; it is recorded as the user's verdict and never reaches the
+  model. In Codex this works, and rules the user states are learned, only
+  after `prompts: {author: user}` is set in `~/.rka-memory/config.yaml`
+  (docs/MANUAL.md, "Who typed the prompt", says when not to):
 
   ```
   rkm confirm <record-id>
@@ -234,8 +239,8 @@ the background when a session ends.
 - **What the trial does not protect.** Installed as a plugin, rka-memory
   cannot stop the agent's own shell commands from writing to
   `~/.rka-memory`, so a prompt-injected agent could forge ledger events.
-  The hardened install (`rka-memory install-hooks --harden`, in the
-  README) adds an OS-level sandbox rule against that in Claude Code.
+  The hardened install (`rka-memory install-hooks --harden`, in
+  docs/MANUAL.md) adds an OS-level sandbox rule against that in Claude Code.
 
 ## Upgrade from 0.1.0
 

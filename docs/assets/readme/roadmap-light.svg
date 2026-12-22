@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 296" width="840" height="296" role="img" aria-labelledby="title desc">
+<title id="title">Roadmap: built, to finish and verify, to compare and scale</title>
+<desc id="desc">Built (in this repository): Event log, lesson proposals and the gate; Rule: only your words, your check or a trial validate; Plugins for Claude Code and Codex, memory over MCP; Test report after a failed check (needs setup). Next: finish and verify (not yet proven in real use): Confirming a proposed lesson with a real agent and user; Test report on a second model; Codex in a live session; To build: learning the right test command in Codex and DeepSeek Harness. Then: compare and scale (open research): Published memory systems as baselines; A second public benchmark; Many trials at once; A real CI suite as the check; An agent that tries to tamper.</desc>
+<style>text{font-family:system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;fill:#191919}.m{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace}</style>
+<defs></defs>
+<rect width="840" height="296" rx="10" fill="#ffffff"/>
+<path d="M24 34H276" stroke="#009e7f" stroke-width="4" stroke-linecap="round"/>
+<path d="M300 34H552" stroke="#5b5b5b" stroke-width="2.5" stroke-linecap="round"/>
+<path d="M576 34H816" stroke="#8a8a8a" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="2 8"/>
+<text x="24" y="68" font-size="16.0" font-weight="600" text-anchor="start" style="fill:#191919">Built</text>
+<text x="24" y="88" font-size="13.0" font-weight="400" text-anchor="start" style="fill:#5b5b5b">in this repository</text>
+<path d="M25 111.5l3.6 3.8l7 -8" fill="none" stroke="#009e7f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="46" y="116.0" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">Event log, lesson proposals</text>
+<text x="46" y="134.225" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">and the gate</text>
+<path d="M25 156.95l3.6 3.8l7 -8" fill="none" stroke="#009e7f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="46" y="161.45" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">Rule: only your words, your</text>
+<text x="46" y="179.67499999999998" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">check or a trial validate</text>
+<path d="M25 202.39999999999998l3.6 3.8l7 -8" fill="none" stroke="#009e7f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="46" y="206.89999999999998" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">Plugins for Claude Code and</text>
+<text x="46" y="225.12499999999997" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">Codex, memory over MCP</text>
+<path d="M25 247.84999999999997l3.6 3.8l7 -8" fill="none" stroke="#009e7f" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="46" y="252.34999999999997" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">Test report after a failed</text>
+<text x="46" y="270.575" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">check (needs setup)</text>
+<text x="300" y="68" font-size="16.0" font-weight="600" text-anchor="start" style="fill:#191919">Next: finish and verify</text>
+<text x="300" y="88" font-size="13.0" font-weight="400" text-anchor="start" style="fill:#5b5b5b">not yet proven in real use</text>
+<circle cx="306" cy="111" r="4" fill="none" stroke="#5b5b5b" stroke-width="1.8"/>
+<text x="322" y="116.0" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">Confirming a proposed lesson</text>
+<text x="322" y="134.225" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">with a real agent and user</text>
+<circle cx="306" cy="156.45" r="4" fill="none" stroke="#5b5b5b" stroke-width="1.8"/>
+<text x="322" y="161.45" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">Test report on a second model</text>
+<circle cx="306" cy="183.67499999999998" r="4" fill="none" stroke="#5b5b5b" stroke-width="1.8"/>
+<text x="322" y="188.67499999999998" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">Codex in a live session</text>
+<circle cx="306" cy="210.89999999999998" r="4" fill="none" stroke="#5b5b5b" stroke-width="1.8"/>
+<text x="322" y="215.89999999999998" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">To build: learning the right</text>
+<text x="322" y="234.12499999999997" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">test command in Codex and</text>
+<text x="322" y="252.34999999999997" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">DeepSeek Harness</text>
+<text x="576" y="68" font-size="16.0" font-weight="600" text-anchor="start" style="fill:#191919">Then: compare and scale</text>
+<text x="576" y="88" font-size="13.0" font-weight="400" text-anchor="start" style="fill:#5b5b5b">open research</text>
+<circle cx="582" cy="111" r="4" fill="none" stroke="#5b5b5b" stroke-width="1.8" stroke-dasharray="2.4 2.2"/>
+<text x="598" y="116.0" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">Published memory systems</text>
+<text x="598" y="134.225" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">as baselines</text>
+<circle cx="582" cy="156.45" r="4" fill="none" stroke="#5b5b5b" stroke-width="1.8" stroke-dasharray="2.4 2.2"/>
+<text x="598" y="161.45" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">A second public benchmark</text>
+<circle cx="582" cy="183.67499999999998" r="4" fill="none" stroke="#5b5b5b" stroke-width="1.8" stroke-dasharray="2.4 2.2"/>
+<text x="598" y="188.67499999999998" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">Many trials at once</text>
+<circle cx="582" cy="210.89999999999998" r="4" fill="none" stroke="#5b5b5b" stroke-width="1.8" stroke-dasharray="2.4 2.2"/>
+<text x="598" y="215.89999999999998" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">A real CI suite as the check</text>
+<circle cx="582" cy="238.12499999999997" r="4" fill="none" stroke="#5b5b5b" stroke-width="1.8" stroke-dasharray="2.4 2.2"/>
+<text x="598" y="243.12499999999997" font-size="13.5" font-weight="400" text-anchor="start" style="fill:#191919">An agent that tries to tamper</text>
+</svg>

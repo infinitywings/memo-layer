@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 760" width="400" height="760" role="img" aria-labelledby="title desc">
+<title id="title">How a lesson reaches a later session</title>
+<desc id="desc">Three sources of evidence. The user&#x27;s own words, and a check the user owns, can validate a lesson: plain code at the gate lets it into later sessions with its source shown. What the agent produced, its notes, tool output and own test runs, only makes a hypothesis, which is held. A hypothesis can still pass through a randomized trial scored by the user&#x27;s check. Every event is kept in an append-only log on the user&#x27;s machine, tagged with who produced it.</desc>
+<style>text{font-family:system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;fill:#191919}.m{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace}</style>
+<defs><marker id="a-agent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e55f1d"/></marker><marker id="a-check" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#009e7f"/></marker><marker id="a-line" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8a8a8a"/></marker><marker id="a-user" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#257de0"/></marker></defs>
+<rect width="400" height="760" rx="10" fill="#ffffff"/>
+<rect x="16" y="16" width="176" height="122" rx="8" fill="#e9f2fd"/>
+<path d="M24 16a8 8 0 0 0 -8 8v106a8 8 0 0 0 8 8z" fill="#257de0"/>
+<text x="36" y="41" font-size="15" font-weight="600" text-anchor="start" style="fill:#191919">You</text>
+<text x="36" y="62.0" font-size="14" font-weight="400" text-anchor="start" style="fill:#5b5b5b">“From now on,</text>
+<text x="36" y="81.6" font-size="14" font-weight="400" text-anchor="start" style="fill:#5b5b5b">always …”</text>
+<text x="36" y="101.19999999999999" font-size="14" font-weight="400" text-anchor="start" style="fill:#5b5b5b">rkm confirm &lt;id&gt;</text>
+<rect x="208" y="16" width="176" height="122" rx="8" fill="#e3f7f2"/>
+<path d="M216 16a8 8 0 0 0 -8 8v106a8 8 0 0 0 8 8z" fill="#009e7f"/>
+<text x="228" y="41" font-size="15" font-weight="600" text-anchor="start" style="fill:#191919">Your check</text>
+<text x="228" y="62.0" font-size="14" font-weight="400" text-anchor="start" style="fill:#5b5b5b">one of your own</text>
+<text x="228" y="81.6" font-size="14" font-weight="400" text-anchor="start" style="fill:#5b5b5b">tests fails the same</text>
+<text x="228" y="101.19999999999999" font-size="14" font-weight="400" text-anchor="start" style="fill:#5b5b5b">way in two sessions</text>
+<path d="M104 140V183" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a-user)"/>
+<path d="M296 140V183" fill="none" stroke="#009e7f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a-check)"/>
+<rect x="40" y="190" width="320" height="72" rx="8" fill="#f6f7f9" stroke="#191919" stroke-width="2"/>
+<text x="200" y="222" font-size="20" font-weight="600" text-anchor="middle" style="fill:#191919">Gate</text>
+<text x="200" y="246" font-size="14.5" font-weight="400" text-anchor="middle" style="fill:#5b5b5b">plain code, no model involved</text>
+<path d="M200 264V297" fill="none" stroke="#8a8a8a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a-line)"/>
+<rect x="40" y="304" width="320" height="138" rx="8" fill="#f6f7f9" stroke="#d9dce0" stroke-width="1"/>
+<text x="58" y="330" font-size="14.5" font-weight="400" text-anchor="start" style="fill:#5b5b5b">Next session starts with</text>
+<rect x="58" y="344" width="3" height="46" rx="1.5" fill="#257de0"/>
+<text x="70" y="360.0" font-size="15" font-weight="400" text-anchor="start" style="fill:#191919">The user said: “always write a</text>
+<text x="70" y="381.75" font-size="15" font-weight="400" text-anchor="start" style="fill:#191919">docstring for every function”</text>
+<text x="58" y="422" font-size="14.5" font-weight="400" text-anchor="start" style="fill:#5b5b5b">Each note shows its source</text>
+<rect x="16" y="482" width="176" height="122" rx="8" fill="#fef0e8"/>
+<path d="M24 482a8 8 0 0 0 -8 8v106a8 8 0 0 0 8 8z" fill="#e55f1d"/>
+<text x="36" y="507" font-size="15" font-weight="600" text-anchor="start" style="fill:#191919">The agent</text>
+<text x="36" y="528.0" font-size="14" font-weight="400" text-anchor="start" style="fill:#5b5b5b">its notes, its tool</text>
+<text x="36" y="547.6" font-size="14" font-weight="400" text-anchor="start" style="fill:#5b5b5b">output, its own</text>
+<text x="36" y="567.2" font-size="14" font-weight="400" text-anchor="start" style="fill:#5b5b5b">test runs</text>
+<path d="M194 543H221" fill="none" stroke="#e55f1d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a-agent)"/>
+<rect x="228" y="508" width="146" height="70" rx="8" fill="#fef0e8" stroke="#e55f1d" stroke-width="1.5"/>
+<text x="301" y="538" font-size="16" font-weight="600" text-anchor="middle" style="fill:#191919">Hypothesis</text>
+<text x="301" y="560" font-size="14" font-weight="400" text-anchor="middle" style="fill:#5b5b5b">held, not trusted</text>
+<path d="M376 530H386V226H367" fill="none" stroke="#009e7f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#a-check)"/>
+<text x="16" y="636.0" font-size="14.5" font-weight="400" text-anchor="start" style="fill:#5b5b5b">Dashed line: a randomized trial. Half of the</text>
+<text x="16" y="656.3" font-size="14.5" font-weight="400" text-anchor="start" style="fill:#5b5b5b">sessions see it, and your check scores the</text>
+<text x="16" y="676.6" font-size="14.5" font-weight="400" text-anchor="start" style="fill:#5b5b5b">difference.</text>
+<path d="M16 690H384" stroke="#d9dce0" stroke-width="1"/>
+<text x="16" y="716.0" font-size="14.5" font-weight="400" text-anchor="start" style="fill:#5b5b5b">Underneath: an append-only log on your</text>
+<text x="16" y="736.3" font-size="14.5" font-weight="400" text-anchor="start" style="fill:#5b5b5b">machine, tagged with who produced what.</text>
+</svg>

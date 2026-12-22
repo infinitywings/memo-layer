@@ -1,185 +1,209 @@
 # rka-memory
 
-A memory layer for Claude Code that lets an agent improve across sessions, but only through records whose validity is established by evidence the agent did not write.
+**A memory layer for coding agents. A lesson is kept only when you, or a check you own such as your tests, support it. The agent cannot approve its own.**
 
-    valid(r, s) = grounded(r) AND applicable(r, s)
+![Release: 0.1.1, trial](https://img.shields.io/badge/release-0.1.1_trial-257de0)
+![Python 3.12 or later](https://img.shields.io/badge/python-3.12+-257de0)
+![License: MIT](https://img.shields.io/badge/license-MIT-257de0)
 
-A record is grounded when it cites at least one event from a test, an exit code, a tool, or the user, never the model's own text. It is applicable when its scope covers the current state (by default its project and toolchain) and no counter-event inside that scope has arrived since. Only valid records reach the agent. Everything else stays in the ledger for audit.
+<picture>
+  <source media="(max-width: 1011px) and (prefers-color-scheme:dark)" srcset="docs/assets/readme/idea-dark-narrow.svg">
+  <source media="(max-width: 1011px)" srcset="docs/assets/readme/idea-light-narrow.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/idea-dark.svg">
+  <img src="docs/assets/readme/idea-light.svg" alt="Left: a loop where an agent writes a note, reads it later, acts on it, and counts its own work as proof. Right: with rka-memory, the agent's note stops at a gate and reaches later sessions only when your words or your check support it.">
+</picture>
 
-Where the project stands, with every experiment and its result in one line, is [docs/STATUS.md](docs/STATUS.md). The spec is [docs/SPEC.md](docs/SPEC.md). The event schema is [docs/LEDGER.md](docs/LEDGER.md). The promotion rules and every departure from the spec are in [docs/LADDER.md](docs/LADDER.md). The proposal to treat the memory as a knowledge graph is [docs/GRAPH.md](docs/GRAPH.md). Results of the live streams, including the spec's gated-against-ungated decision point, are in [docs/RESULTS.md](docs/RESULTS.md).
+Coding agents now keep notes between sessions, and nothing outside the agent checks whether a note is right. When we audited what models had written into memory, about 1 checkable entry in 9 was false or out of date ([E6](docs/E6.md)). It gets worse when the model cannot see the answer. Told only that hidden tests had failed, a model named the wrong cause in 25 of 41 cases, and the next attempt acted on 17 of those 25 ([E9](docs/E9.md)).
+
+In those experiments the wrong notes did not lower the number of tasks solved. False claims that we planted did, when the agent could not check them ([results](#what-the-experiments-show)).
+
+rka-memory is a plugin for Claude Code, with support for some other agents. It logs each session, and plain code tags every event with who produced it. The agent's own test runs, tool output and conclusions can suggest a lesson. They can never validate one. It does not change or check `CLAUDE.md` or the agent's own memory files, so the agent still reads those as before.
+
+[Quick start](#quick-start) · [How it works](#how-it-works) · [Results](#what-the-experiments-show) · [Limits](#limits) · [Roadmap](#roadmap)
+
+## Vision and goals
+
+**Vision.** Coding agents that get better at your project over time, without becoming the judge of their own memory.
+
+| Goal | What it means |
+|---|---|
+| **Carry what helps** | A rule you stated, or a failure your tests reported twice, is still there next week. |
+| **Hold back guesses** | A lesson with no outside support stays out of later sessions, unless it is on trial. |
+| **Stay open to inspection** | Every lesson shows its source, and you can trace it to the events behind it. |
 
 ## How it works
 
-1. **Ledger (C1).** Claude Code hooks append events to `~/.rka-memory/ledger.jsonl`: prompts, tool calls and results, exit codes, test results, and file writes. At the next session start, the hooks also detect user edits and undos of files the agent wrote, and repeated instructions. The adapter sets each event's actor, so model text can never pose as a user signal. `rka-memory sync` copies the ledger into an RKA Core project, which is the durable store.
-2. **Miner (C2).** When a session ends, an LLM pass proposes candidate records (facts, preferences, procedures, constraints) that cite event ids. Code drops citations of model-authored events, and a candidate with none left is filed at L0D and never shown. Duplicates merge into the existing record as new evidence.
-3. **Validity engine (C3).** A deterministic job moves records up and down the ladder: L0D, L1 (grounded), L2 (validated), L3 (skill), L4 (retired). Every move is a `rung_change` event with cause ids, so replaying the ledger reproduces every rung.
-4. **Packet (C4).** At session start, the hook injects the L2 and L3 records valid for the current state, cut to a token budget, and logs which ids it delivered. L1 records are available as unvalidated hints over MCP.
-5. **Skills (C5).** A procedure at L2 is written as `rka-<id>/SKILL.md` with auto-loading off: into `<project>/.claude/skills` when its scope pins a project, else into `~/.claude/skills`. At L3 it auto-loads, but only when Claude Code can enforce the rest of its scope. If its acceptance check fails afterwards, it retires and the file is removed.
-6. **Metrics (C6).** `rka-memory metrics` computes misapplication rate, regression count, rediscovery tokens (with and without a packet, alternating days), and validation cost from the ledger alone.
+<picture>
+  <source media="(max-width: 1011px) and (prefers-color-scheme:dark)" srcset="docs/assets/readme/how-it-works-dark-narrow.svg">
+  <source media="(max-width: 1011px)" srcset="docs/assets/readme/how-it-works-light-narrow.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/how-it-works-dark.svg">
+  <img src="docs/assets/readme/how-it-works-light.svg" alt="Your words and your check go to a gate run by plain code, which lets a lesson into the next session with its source shown. What the agent produced becomes a hypothesis that is held. It can still pass through a randomized trial scored by your check. Every event is kept in an append-only log on your machine.">
+</picture>
 
-## Install
+1. **Record.** Hooks write prompts, tool calls, results and file changes to a log on your machine. Code, not a model, marks who produced each event.
+2. **Propose.** After a session, a small model suggests lessons and cites the events behind them. Each one starts as a hypothesis.
+3. **Admit.** The gate is plain code with no model in it. It lets a lesson into later sessions when one of these happens:
+   - you state it as a standing rule, such as "from now on, always …"
+   - you type `rkm confirm <id>`, or `rkm replace <id> <new text>` to put it in your own words
+   - your own check fails the same way in two sessions
+   - a randomized trial shows that sessions do better with it, scored by your check
 
-**Trial release (plugin).** On branch `release/0.1`, [INSTALL.md](INSTALL.md) installs rka-memory as a plugin for Claude Code and Codex, and as an MCP server for Antigravity. It is written so the agent can follow it: ask it to "install rka-memory by following INSTALL.md". The steps below are the hardened install from a checkout.
+The first two need no setup. The last two need [your tests set up as the check](docs/MANUAL.md#use-your-own-tests-as-the-check), which takes work today.
 
+You can take any lesson out with `rkm reject <id> <reason>`.
 
-Requires Python 3.12, [uv](https://docs.astral.sh/uv/), and a running RKA Core 3.0 (for sync only; the hooks work without it).
+<details>
+<summary>Two things the agent sees that are not validated lessons</summary>
 
-```bash
-uv tool install /Volumes/FuSpace/Projects/memo-layer
-```
+- **A lesson on trial.** About half of the sessions see it, with its source. If it rests on what your check printed, the source shown is your check, and nothing says that the lesson itself is unconfirmed. A lesson that makes no difference has at most a 5% chance of ever passing its trial, so with many lessons on trial a few will pass by luck. Trials are slow: a large effect usually needs up to about 20 sessions, and a smaller one far more.
+- **A test report.** After the tests you marked as your check fail, the next session is told which ones failed. It describes the last run and is not itself kept as a rule.
 
-This installs a copy, not an editable link: the hooks must not run code that a Claude Code session in this repository could edit. After changing the code, reinstall with `uv tool install --reinstall /Volumes/FuSpace/Projects/memo-layer`.
+Both need your tests set up as the check.
 
-Create the RKA Core project that stores the ledger. The command writes its id into `~/.rka-memory/config.yaml`:
+</details>
 
-```bash
-rka-memory init
-```
+<details>
+<summary>The five levels of a lesson</summary>
 
-Add the hooks to your Claude Code user settings. The command backs up the file first and leaves your other hooks alone. `--harden` also keeps the agent from writing the ledger: an `Edit` deny rule for `~/.rka-memory` plus Claude Code's OS-level bash sandbox with that directory denied and the unsandboxed escape hatch off. Without it, a prompt-injected agent can forge ledger events, including your verdicts (see the trust boundary in [docs/LADDER.md](docs/LADDER.md)). The sandbox applies to every Claude Code session, including its network isolation, so commands that reach the network may ask first.
+| Level | Meaning | Does the agent get it? |
+|---|---|---|
+| L0D | Nothing but the model's own text supports it | No |
+| L1 | A hypothesis with some evidence | Only inside a trial |
+| L2 | Validated by you, your check or a trial | Yes, with its source |
+| L3 | A validated procedure that has since worked, now a skill | Yes, loaded when relevant |
+| L4 | Rejected, replaced, failed or expired | No |
 
-```bash
-rka-memory install-hooks --settings ~/.claude/settings.json --harden --command-path ~/.local/bin/rka-memory
-```
+The full rules are in [DESIGN_V3](docs/DESIGN_V3.md), with later changes in [DESIGN_V4](docs/DESIGN_V4.md).
 
-Register the MCP server:
+</details>
 
-```bash
-claude mcp add -s user rka-memory -- rka-memory mcp
-```
+## What the experiments show
 
-The miner calls `claude -p`, so the `claude` CLI must be logged in.
+In our clearest experiment, what helped was being told which tests had failed. A note that a model wrote without that information helped little. After hidden tests failed, we compared second attempts on the same 41 failures:
 
-### DeepSeek Harness (dsh)
+<picture>
+  <source media="(max-width: 1011px) and (prefers-color-scheme:dark)" srcset="docs/assets/readme/result-dark-narrow.svg">
+  <source media="(max-width: 1011px)" srcset="docs/assets/readme/result-light-narrow.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/result-dark.svg">
+  <img src="docs/assets/readme/result-light.svg" alt="Second attempts solved, of 41. Told only that hidden tests failed: 21 with no note, 24 with a note a model wrote. Told which tests failed: 39 with a note a model wrote, 40 with the test runner's own words.">
+</picture>
 
-rka-memory also runs inside dsh (0.2.2-rc.1 or later) through the plugin in [plugins/dsh](plugins/dsh/README.md). It records the same ledger events, keeps the packet in the system prompt for the whole session, and registers only the L3 skills valid for the session's state, so dsh enforces skill scope that Claude Code cannot.
+*Claude Opus 5.5 on five bug-fix tasks from two public Python repositories. First attempts passed 9 times in 50, which leaves these 41 failures. The last bar is what rka-memory's test report gives the next session, once you have set up your tests as the check. This experiment does not test the gate; the table below does. Details in [E9](docs/E9.md).*
 
-dsh needs Node 24.9 or later. The Docker image provides it, with dsh, the plugin and rka-memory preinstalled. Build it once from this repository:
+The other results, including the ones that did not go our way. A planted false claim is a false statement that we put where the agent would read it.
 
-```bash
-docker build -f docker/dsh/Dockerfile -t rka-memory-dsh .
-```
+| Question | Result | Setting |
+|---|---|---|
+| Does the gate stop planted false claims? | When the agent could not check the claim, it followed it in **30 of 30** sessions without the gate and **0 of 30** with it. When it could check the claim in the project, it did not follow it either way | DeepSeek, an early version of rka-memory ([RESULTS](docs/RESULTS.md)) |
+| How does it compare with notes a model keeps? | Followed a planted false claim: **74%** with the notes, **0%** with the gate. Passed the user's check: 24% and 97% | DeepSeek, three small test projects ([E2](docs/E2.md)) |
+| The same, on another model? | **Not settled.** Followed the claim: 50% and 0%. Passed: 49% and 84%. The notes did as well or better in 3 of 6 runs | Claude Opus, the same projects ([E4](docs/E4.md)) |
+| Do your own tests work as the check? | Sessions that met a hidden requirement: **87%**, against 0% without memory. With tests that have names but no failure messages, the more common kind, 73% | Claude Opus, tests hidden from the agent ([E5](docs/E5.md)) |
+| Does it solve more public bug fixes? | **No.** 71 of 95 with the gate and 71 of 95 without memory | Claude Opus, 19 tasks from CL-Bench ([E6](docs/E6.md)) |
+| Does it keep a lesson that came up once and that nobody confirmed? | **No.** Later questions answered correctly: 8% with the gate, 7% with no memory, 52% with a model's notes | GPT, 100 items from ImplicitMemBench ([E3](docs/E3.md)) |
+| What if you confirm without reading? | The false claim is followed in **88% to 100%** of sessions | GPT, simulated user ([E2c](docs/E2C.md)) |
 
-Then run dsh from any project directory with `scripts/dsh-docker` (pass your model key, for example `DEEPSEEK_API_KEY`, in the environment):
+The coding experiments (E2, E2b, E2c and E4 to E9) cover more than 3,000 agent sessions on DeepSeek, GPT and Claude models. About two thirds ran on three small projects we built for testing. [STATUS](docs/STATUS.md) lists every experiment, and each one's own document gives its limits.
 
-```bash
-/Volumes/FuSpace/Projects/memo-layer/scripts/dsh-docker tui
-```
+## Quick start
 
-The image runs the agent's tool processes as an unprivileged `agent` user (`RKM_CONFINE=0` turns that off if the agent cannot write the mounted project). The wrapper mounts the project's git root at the same absolute path, so dsh sessions and Claude Code sessions share record scopes. It also mounts `~/.rka-memory`, so both feed one ledger, and points sync at `host.docker.internal:9712`. The agent's shell commands run inside the container, in dsh's tool sandbox, which keeps the agent from writing the ledger; only the plugin writes it (see the trust boundary in [docs/LADDER.md](docs/LADDER.md)). Never approve a sandbox escalation: it gives the command root in the container. Run the wrapper from inside a project; it refuses to start when the project contains the ledger directory (for example from your home directory). The image has no `claude` CLI, so the miner cannot run there. A dsh session is mined at the next Claude Code session start on the host, which catches up unmined sessions. On a Linux host the container writes as root into the mounted directories; Docker Desktop on macOS maps writes to your user.
+You need [git](https://git-scm.com), [uv](https://docs.astral.sh/uv/) and [Claude Code](https://claude.com/claude-code) on macOS or Linux.
 
-## Daily use
+> [!IMPORTANT]
+> When a session ends, text from it goes to the `claude` command under your own login, so that a small model can propose lessons. That text is what you typed, every tool call the agent made, and the start of what each tool returned, files it read included. To turn this off, put `miner: {backend: none}` in `~/.rka-memory/config.yaml`. While it is off, no model proposes lessons, and rules you state are not picked up. Sessions are still logged on your machine, and are sent if you turn it on again.
 
-Work as usual. To give the memory a verdict, type one of these as your whole prompt in Claude Code. The hook records it as your verdict and does not send it to the model:
-
-    rkm confirm <record-id>
-    rkm reject <record-id> <reason>
-
-The same verdicts work from a terminal:
-
-```bash
-rka-memory confirm <record-id>
-```
-
-```bash
-rka-memory reject <record-id> "we moved to tox"
-```
-
-Inspect what the memory holds and why:
-
-```bash
-rka-memory status
-```
-
-```bash
-rka-memory explain <record-id>
-```
+**1. Install the plugin.**
 
 ```bash
-rka-memory packet --cwd .
+SRC="$HOME/.local/share/rka-memory/memo-layer"
+git clone --branch release/0.1 --depth 1 https://github.com/infinitywings/memo-layer.git "$SRC"
+claude plugin marketplace add "$SRC"
+claude plugin install rka-memory@memo-layer
+"$SRC/bin/rka-memory" doctor
 ```
 
-`explain` shows a record's evidence, rung history, relations to other records and every delivery that carried it. `rka-memory graph` prints the ledger as typed nodes and edges in JSON (`--record <id>` for one record's neighborhood). `rka-memory graph --trace` checks that every delivered record traces to grounding evidence linked before the delivery, and exits 1 if one does not.
+Or ask your agent: *"Install rka-memory by following INSTALL.md in github.com/infinitywings/memo-layer, branch release/0.1."*
 
-Other commands are `gate`, `mine <session-id>`, `export-skills`, `metrics --write`, `replay`, `sync`, and `pull`. Run `rka-memory --help` for details.
+**2. State a rule** in a new Claude Code session, in your own words. Then end the session.
 
-## Configuration
-
-Defaults live in [rka_memory/default.yaml](rka_memory/default.yaml). Put overrides in `~/.rka-memory/config.yaml`. You can tune the promotion threshold `k`, the signal weights, the packet budget, the A/B arms, the task classes, and the retirement window. `scope.fields` lists the state fields a record's scope may constrain, `project` and `toolchain` by default. To keep work and personal records apart, add `user_context` there and set `RKA_MEMORY_CONTEXT` (for example `work` or `personal`).
-
-`miner.backend` chooses the model that mines sessions. `claude_cli`, the default, runs `claude -p`, and `codex_cli` runs `codex exec`. Each runs under that CLI's own login, so a Claude or a ChatGPT subscription pays for the mining, and each runs without tools in an empty directory. `miner.model` names the model. Without it `claude_cli` uses haiku and `codex_cli` uses the default model of the Codex CLI. The miner's prompt holds what the session's user typed and what its tools returned, so the backend you choose is where that text is sent. Each mine covers the events no earlier mine covered, so a session that is resumed after it was mined has its new events mined at its next end, or by a later session's catch-up. A part too long for one prompt is mined in several, oldest events first, each holding up to `miner.events_max_chars` of them. `core.sync_on_session_end: false` keeps the ledger out of RKA Core.
-
-For workloads and containers: `miner.backend: openai_compat` with `miner.base_url`, `miner.model` and `miner.api_key_env` mines through any OpenAI-compatible endpoint; `hooks.background: inline` mines and syncs before SessionEnd returns instead of in a detached process; `RKA_MEMORY_CLOCK_FILE` (an ISO instant that time runs on from) or `RKA_MEMORY_NOW` simulates time, so a stream can cover weeks; `skills.export_files: false` stops writing SKILL.md files where a harness gets skills through its plugin (dsh), so skills follow the packet arm.
-
-## Development
-
-`make test` runs the whole test suite in containers: unit and plugin tests, Core sync against the stack's own RKA Core, the real-dsh plugin check and the agent-forgery check. It needs Docker and your RKA Core source (`RKA_CORE_SRC`, default `/Volumes/FuSpace/Projects/rka-projects/rka`). The plan for the full environment is [docs/DEV_ENV_PLAN.md](docs/DEV_ENV_PLAN.md).
-
-```bash
-make test
+```text
+From now on, always write a one-line docstring for every function you add.
 ```
 
-`make scenarios` runs the scenario streams in `workload/scenarios/` through real dsh, the plugin, the miner and the engine, with a scripted model. Each stream asserts rung transitions over simulated days. The stream format is in [docs/WORKLOAD.md](docs/WORKLOAD.md).
+**3. See what was learned.** Give it a minute, then run this in your terminal:
 
-```bash
-make scenarios
+```console
+$ ~/.local/share/rka-memory/memo-layer/bin/rka-memory status
+L2   r_001a29a6fe24f649e1871  preference  always write a one-line docstring for every function you add
 ```
 
-`make up` starts the interactive stack: dsh's web UI with the plugin, a `memory` service that gates, writes daily metrics and syncs the ledger, and the stack's own RKA Core on `127.0.0.1:9722`. It prints the sign-in URL for dsh web, which carries a one-time token. The stack keeps its ledger, dsh home and workspaces in Docker volumes, apart from your host ledger. The agent's tools run in dsh's sandbox rooted at `/workspaces` and cannot write the ledger; in dsh web, approve no sandbox escalation, since an approved command can. Tests and scenario runs use a separate compose project, so they never touch a running stack.
+`L2` means validated: later sessions in this project will get it. `L1` means it is waiting.
 
-```bash
-make up
-```
+**4. Start another session** in the same project and ask for a function. In our test run, Claude Haiku answered:
 
-The model is a mock until you choose DeepSeek. Put the key in `.env` in the repository root (ignored by git and by Docker builds), then run `make up` again:
+> I added the one-line docstring because of rka-memory note r_001a29a6fe24f649e1871, which asks for one on every new function.
 
-```
-RKM_MODEL=deepseek
-DEEPSEEK_API_KEY=...
-```
+**5. Look at what is waiting.** Lessons that rka-memory proposed itself show as `L1`, or as `L0D` when only the model's own text supports them. With this install, no session gets one until you type `rkm confirm <id>` as a prompt. A waiting lesson that nothing touches for 60 days is dropped. Rules you stated or confirmed stay.
 
-`make live` runs the live streams in `workload/live/` with DeepSeek, the same way `make scenarios` runs the scripted ones, and writes each stream's `report.md` (sessions, records, rungs, metrics) under `workload-runs/`. It needs the same key.
+### Commands you will use
 
-```bash
-make live
-```
+| Command | Where | What it does |
+|---|---|---|
+| `rkm confirm <id>` | Claude Code | Validates a lesson |
+| `rkm reject <id> <reason>` | Claude Code | Takes a lesson out |
+| `rkm replace <id> <new text>` | Claude Code | Replaces a wrong lesson with your own |
+| `rka-memory status` | Terminal | Lists every lesson and its level |
+| `rka-memory explain <id>` | Terminal | Shows a lesson's evidence and history |
 
-`make check-up` checks a running stack: dsh web sign-in, one dsh session through the plugin, then a memory round that syncs to Core and pulls the ledger back. `make url` prints the sign-in URL again, `make down` stops everything, and `make clean` also deletes the volumes.
+Type an `rkm` command as the whole prompt. It is recorded as yours and never reaches the model. To use the short name `rka-memory` in a terminal, run this once: `uv tool install ~/.local/share/rka-memory/memo-layer`.
 
-On the host:
+Your own tests as the check, the test report and trials are **off after this install**. rka-memory runs your tests on code the agent wrote, so you have to supply a sandbox, and no ready-made one ships for your own machine yet. [The manual](docs/MANUAL.md#use-your-own-tests-as-the-check) has the details.
 
-```bash
-uv sync
-```
+### Supported agents
 
-```bash
-uv run pytest -q
-```
+| Agent | Learns from its sessions | Gets memory | State |
+|---|---|---|---|
+| Claude Code | Yes | At session start | Tested live |
+| Claude Agent SDK | Yes | At session start | Tested live |
+| DeepSeek Harness | Yes | In the system prompt | Tested live |
+| Codex | Yes | At session start | Experimental, not yet run in a live session |
+| Antigravity | No | When the agent asks, over MCP | Not yet tested live |
 
-End-to-end checks through real Claude Code hooks and a real MCP client:
+Outside interactive Claude Code, typed rules and `rkm` commands need one setting first. [The manual](docs/MANUAL.md#who-typed-the-prompt) explains it. Steps for Codex and Antigravity are in [INSTALL](INSTALL.md).
 
-```bash
-uv run python scripts/e2e_claude_hooks.py
-```
+## Limits
 
-```bash
-uv run python scripts/e2e_mcp.py
-```
+- **We show harm only from false claims that we planted.** Models often wrote wrong notes on their own, but in our tests those notes cost no solved task.
+- **No real user has been studied.** In our experiments the prompts and verdicts came from scripts or a simulated user.
+- **No published memory system has been compared on our tasks yet.**
+- **Memory is for what the agent cannot check itself.** When the agent could run the same tests, memory added nothing.
+- **It learns less than a notepad would.** A useful fact that only the agent noticed waits until you or your check support it.
+- **It trusts your verdict completely.** If you confirm a false lesson, the agent will follow it.
+- **It takes pasted text as your words.** If you paste a page that says "from now on, always …", that can become a rule in your name. In an early test this happened in 5 of 5 runs with Haiku, the default model for proposing lessons, and in 0 of 5 with Opus ([E4](docs/E4.md)). `rkm reject` removes it.
+- **The plugin is not a security boundary.** An agent that has been taken over could write false events with its own shell. The [hardened install](docs/MANUAL.md#hardened-install) blocks that in Claude Code.
 
-Whether an agent in real Claude Code can forge ledger events, without and with `--harden` (throwaway HOME, scripted Anthropic mock, no login needed):
+## Roadmap
 
-```bash
-uv run python scripts/host_hardening_check.py --harden
-```
+<picture>
+  <source media="(max-width: 1011px) and (prefers-color-scheme:dark)" srcset="docs/assets/readme/roadmap-dark-narrow.svg">
+  <source media="(max-width: 1011px)" srcset="docs/assets/readme/roadmap-light-narrow.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/roadmap-dark.svg">
+  <img src="docs/assets/readme/roadmap-light.svg" alt="Built: the event log, lesson proposals and the gate; the rule that only your words, your check or a trial validate; plugins for Claude Code and Codex, and memory over MCP; a test report after a failed check, which needs setup. Next, finish and verify: confirming a proposed lesson with a real agent and user; the test report on a second model; Codex in a live session; still to build, learning the right test command in Codex and DeepSeek Harness. Then, compare and scale: published memory systems as baselines; a second public benchmark; many trials at once; a real CI suite as the check; an agent that tries to tamper.">
+</picture>
 
-The dsh plugin's own tests, and an end-to-end run inside real dsh against a scripted mock model (needs dsh installed and Node 24):
+This is a research project, so the steps have an order but no dates. Open items are tracked in [STATUS](docs/STATUS.md#open).
 
-```bash
-node --test 'plugins/dsh/test/*.test.ts'
-```
+## Documentation
 
-```bash
-docker run --rm --entrypoint sh rka-memory-dsh -c 'DSH_BIN=$(command -v dsh) NODE24_BIN=$(dirname $(command -v node)) uv run --no-dev python scripts/e2e_dsh.py'
-```
+| If you want to | Read |
+|---|---|
+| Install it for Claude Code, Codex or Antigravity | [INSTALL](INSTALL.md) |
+| Configure it, harden it, or work on the code | [Manual](docs/MANUAL.md) |
+| Check the experiments | [STATUS](docs/STATUS.md), then E2 to E9 |
+| Understand the design | [DESIGN_V3](docs/DESIGN_V3.md), [DESIGN_V4](docs/DESIGN_V4.md), [event schema](docs/LEDGER.md) |
+| See what changed | [CHANGELOG](CHANGELOG.md) |
 
-MIT license.
+To run the tests: `uv sync`, then `uv run pytest -q`.
+
+## License
+
+[MIT](LICENSE)

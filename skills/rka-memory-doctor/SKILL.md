@@ -44,7 +44,7 @@ needs a log, ask them to open it.
 - **What the plugin install does not protect.** Your shell commands could
   still reach `~/.rka-memory` by a route the hook does not recognize. The
   hardened install (`rka-memory install-hooks --harden`, in the project's
-  README) adds an OS sandbox rule in Claude Code that closes it.
+  docs/MANUAL.md) adds an OS sandbox rule in Claude Code that closes it.
 - **Uninstall.** The "Uninstall" section of INSTALL.md in
   `~/.local/share/rka-memory/memo-layer/`. The ledger stays unless the user
   deletes it; it is everything rka-memory has learned.

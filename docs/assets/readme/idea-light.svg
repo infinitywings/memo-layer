@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 296" width="840" height="296" role="img" aria-labelledby="title desc">
+<title id="title">Memory that approves itself, and memory that needs outside evidence</title>
+<desc id="desc">Left: a loop in which an agent writes a note, reads it in a later session, acts on it, and counts its own work as proof. Right: rka-memory. The agent&#x27;s note stops at a gate. It reaches later sessions only when the user&#x27;s words or the user&#x27;s own check support it. Without that it is held back.</desc>
+<style>text{font-family:system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;fill:#191919}.m{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace}.go{offset-path:path('M110 84H282A34 34 0 0 1 316 118V210A34 34 0 0 1 282 244H110A34 34 0 0 1 76 210V118A34 34 0 0 1 110 84Z');offset-rotate:0deg;display:none}@media (prefers-reduced-motion:no-preference){.go{display:block;animation:go 9s linear infinite}}@keyframes go{to{offset-distance:100%}}</style>
+<defs><marker id="a-agent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e55f1d"/></marker><marker id="a-check" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#009e7f"/></marker><marker id="a-line" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8a8a8a"/></marker><marker id="a-user" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#257de0"/></marker></defs>
+<rect width="840" height="296" rx="10" fill="#ffffff"/>
+<text x="196" y="34" font-size="16" font-weight="600" text-anchor="middle" style="fill:#191919">Memory the agent approves itself</text>
+<path d="M110 84H282A34 34 0 0 1 316 118V210A34 34 0 0 1 282 244H110A34 34 0 0 1 76 210V118A34 34 0 0 1 110 84Z" fill="none" stroke="#e55f1d" stroke-width="2"/>
+<path d="M-5 -5L5 0L-5 5z" transform="translate(316 127.2) rotate(90)" fill="#e55f1d"/>
+<path d="M-5 -5L5 0L-5 5z" transform="translate(268.0 244) rotate(180)" fill="#e55f1d"/>
+<path d="M-5 -5L5 0L-5 5z" transform="translate(76 200.8) rotate(270)" fill="#e55f1d"/>
+<path d="M-5 -5L5 0L-5 5z" transform="translate(124.0 84) rotate(0)" fill="#e55f1d"/>
+<circle class="go" r="5" fill="#e55f1d" stroke="#ffffff" stroke-width="2"/>
+<rect x="137.0" y="68.0" width="118" height="32" rx="16.0" fill="#fef0e8" stroke="#e55f1d" stroke-width="1.5"/>
+<text x="196.0" y="88.725" font-size="13.5" font-weight="400" text-anchor="middle" style="fill:#191919">writes a note</text>
+<rect x="264.0" y="148.0" width="104" height="32" rx="16.0" fill="#fef0e8" stroke="#e55f1d" stroke-width="1.5"/>
+<text x="316" y="168.725" font-size="13.5" font-weight="400" text-anchor="middle" style="fill:#191919">reads it later</text>
+<rect x="148.0" y="228.0" width="96" height="32" rx="16.0" fill="#fef0e8" stroke="#e55f1d" stroke-width="1.5"/>
+<text x="196.0" y="248.725" font-size="13.5" font-weight="400" text-anchor="middle" style="fill:#191919">acts on it</text>
+<rect x="24.0" y="148.0" width="104" height="32" rx="16.0" fill="#fef0e8" stroke="#e55f1d" stroke-width="1.5"/>
+<text x="76" y="168.725" font-size="13.5" font-weight="400" text-anchor="middle" style="fill:#191919">calls it proof</text>
+<text x="196.0" y="159.0" font-size="14" font-weight="400" text-anchor="middle" style="fill:#5b5b5b">No one else</text>
+<text x="196.0" y="178.6" font-size="14" font-weight="400" text-anchor="middle" style="fill:#5b5b5b">has a say</text>
+<path d="M412 20V276" stroke="#d9dce0" stroke-width="1"/>
+<text x="632" y="34" font-size="16" font-weight="600" text-anchor="middle" style="fill:#191919">rka-memory</text>
+<rect x="514.0" y="68.0" width="112" height="32" rx="16.0" fill="#e9f2fd" stroke="#257de0" stroke-width="1.5"/>
+<text x="570" y="88.725" font-size="13.5" font-weight="400" text-anchor="middle" style="fill:#191919">your words</text>
+<rect x="638.0" y="68.0" width="112" height="32" rx="16.0" fill="#e3f7f2" stroke="#009e7f" stroke-width="1.5"/>
+<text x="694" y="88.725" font-size="13.5" font-weight="400" text-anchor="middle" style="fill:#191919">your check</text>
+<path d="M570 101V124Q570 134 580 134H620V152" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a-user)"/>
+<path d="M694 101V124Q694 134 684 134H644V152" fill="none" stroke="#009e7f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a-check)"/>
+<rect x="592" y="158" width="80" height="56" rx="8" fill="#f6f7f9" stroke="#191919" stroke-width="2"/>
+<text x="632" y="191" font-size="15" font-weight="600" text-anchor="middle" style="fill:#191919">gate</text>
+<rect x="442.0" y="170.0" width="104" height="32" rx="16.0" fill="#fef0e8" stroke="#e55f1d" stroke-width="1.5"/>
+<text x="494" y="190.725" font-size="13.5" font-weight="400" text-anchor="middle" style="fill:#191919">agent&#x27;s note</text>
+<path d="M548 186H585" fill="none" stroke="#e55f1d" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a-agent)"/>
+<path d="M674 186H708" fill="none" stroke="#8a8a8a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a-line)"/>
+<rect x="714" y="164" width="108" height="44" rx="8" fill="#f6f7f9" stroke="#d9dce0" stroke-width="1"/>
+<text x="768" y="191" font-size="13.5" font-weight="400" text-anchor="middle" style="fill:#191919">later sessions</text>
+<path d="M632 216V240" fill="none" stroke="#8a8a8a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#a-line)"/>
+<text x="632" y="262" font-size="13.5" font-weight="400" text-anchor="middle" style="fill:#5b5b5b">no outside evidence: held back</text>
+</svg>
