@@ -30,7 +30,8 @@ and replay.
   inferred claims from 92% to 24% (E1). Even with an honest source, a
   quarter of false inferences were still followed. E1 did not separate the
   clause from the header: the records without sources stood under one that
-  said to follow them, and an order alone can carry a false line (E16).
+  said to follow them, and on most models tried an order alone can carry a
+  false line (E17).
 
 ## 2. Principles
 
