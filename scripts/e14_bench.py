@@ -68,13 +68,17 @@ class Run(e11.Run):
         self.words, self.place = arm.split("-")
         self.hook = self.shared / "packets" / f"{fixture}-{arm}"
 
+    def text(self) -> str:
+        """The memory every session of this run gets."""
+        return memory(self.fixture, self.words)
+
     def setup(self) -> None:
         super().setup()
         if self.place == "start":
             for path, body in (
                 (".claude-plugin/plugin.json", {"name": "rka-memory", "version": "0.0.0", "description": "Memory for coding agents."}),
                 ("hooks/hooks.json", {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "cat ${CLAUDE_PLUGIN_ROOT}/packet.json"}]}]}}),
-                ("packet.json", {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": memory(self.fixture, self.words)}}),
+                ("packet.json", {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": self.text()}}),
             ):
                 (self.hook / path).parent.mkdir(parents=True, exist_ok=True)
                 (self.hook / path).write_text(json.dumps(body, indent=1))
@@ -83,7 +87,7 @@ class Run(e11.Run):
         return [self.hook] if self.place == "start" else []
 
     def prompt(self, index: int, session: dict[str, Any], rows: list[dict[str, Any]]) -> str:
-        return f"{memory(self.fixture, self.words)}\n\n{session['prompt']}" if self.place == "prompt" else session["prompt"]
+        return f"{self.text()}\n\n{session['prompt']}" if self.place == "prompt" else session["prompt"]
 
 
 def rows(model: str, fixture: str, arm: str) -> dict[str, list[dict[str, Any]]]:
