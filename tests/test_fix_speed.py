@@ -158,6 +158,93 @@ def test_a_tool_call_in_a_session_with_no_start_reads_the_log_once(session, work
     assert {e.state_hash for e in Memory.open().world().session("live").events} == {""}
 
 
+def kept_state(session) -> dict:
+    return json.loads((session.home / "pending" / "live" / "_state.json").read_text())
+
+
+@pytest.mark.parametrize("when", ["before", "after"])
+@pytest.mark.parametrize("event", ["SessionStart", "UserPromptSubmit"])
+def test_a_hook_killed_as_it_logs_leaves_no_state_the_log_does_not_give(session, monkeypatch, event, when):
+    """A decision the agent makes next is scoped by the kept state, and one
+    that lacked the task class would hold in every kind of task. A session
+    kept as one with no start would end without its checks."""
+    read = {"tool_name": "Read", "tool_input": {"file_path": "/x"}, "tool_response": "x"}
+    session("PostToolUse", **read, tool_use_id="1") if event == "SessionStart" else session("SessionStart", source="startup")
+    append = Memory.append
+
+    def killed(memory, *events):
+        append(memory, *(events if when == "after" else ()))
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(Memory, "append", killed)
+        session(event, source="startup", prompt="fix the bug", prompt_id="p1")
+    session("PostToolUse", **read, tool_use_id="2")
+    live = Memory.open().world().session("live")
+    given = (live.state.project is not None, live.state.task_class)
+    assert given == (event != "SessionStart" or when == "after", "debugging" if (event, when) == ("UserPromptSubmit", "after") else None)
+    assert State.from_json(kept_state(session)) == live.state
+    assert live.events[-1].state_hash == (live.state.hash() if live.started else "")
+
+
+def test_a_session_whose_first_prompt_was_killed_still_owes_its_checks_when_it_ends(session, monkeypatch):
+    session("SessionStart", source="startup")
+
+    def killed(memory, *events):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+        patch.setattr(Memory, "append", killed)
+        session("UserPromptSubmit", prompt="fix the bug", prompt_id="p1")
+    session("SessionEnd", reason="exit")
+    assert Memory.open().world().session("live").ended.payload["end_check"] == "due"
+
+
+@pytest.mark.parametrize("killed", [False, True])
+def test_a_tool_call_that_reads_the_log_takes_no_state_from_a_session_that_starts_meanwhile(session, monkeypatch, killed):
+    """What it read has no start. Kept over the start's own state, or in its
+    place when the start was killed, it would leave the session without a
+    project, and so without its checks."""
+    read, append = Memory.current, Memory.append
+
+    def logged_and_killed(memory, *events):
+        append(memory, *events)
+        raise KeyboardInterrupt
+
+    def meanwhile(memory):
+        found = read(memory)
+        monkeypatch.setattr(Memory, "current", read)
+        if killed:
+            with monkeypatch.context() as patch, pytest.raises(KeyboardInterrupt):
+                patch.setattr(Memory, "append", logged_and_killed)
+                session("SessionStart", source="startup")
+        else:
+            session("SessionStart", source="startup")
+        return found
+
+    monkeypatch.setattr(Memory, "current", meanwhile)
+    session("PostToolUse", tool_name="Read", tool_input={"file_path": "/x"}, tool_response="x", tool_use_id="1")
+    live = Memory.open().world().session("live")
+    assert kept_state(session) == live.state.to_json() and live.state.project == str(session.root.resolve())
+    assert [e.state_hash for e in live.events if e.kind is Kind.TOOL_CALL] == [live.state.hash()]
+
+
+@pytest.mark.parametrize("event, step", [("SessionStart", "detect"), ("UserPromptSubmit", "classify_task")])
+def test_a_start_and_a_first_prompt_at_the_same_moment_keep_what_both_logged(session, monkeypatch, event, step):
+    other = {"SessionStart": "UserPromptSubmit", "UserPromptSubmit": "SessionStart"}[event]
+    real = getattr(hooks.state_mod, step)
+
+    def meanwhile(*args):
+        monkeypatch.setattr(hooks.state_mod, step, real)
+        session(other, source="startup", prompt="fix the bug", prompt_id="p1")
+        return real(*args)
+
+    monkeypatch.setattr(hooks.state_mod, step, meanwhile)
+    session(event, source="startup", prompt="fix the bug", prompt_id="p1")
+    live = Memory.open().session_state("live")
+    assert live.project == str(session.root.resolve()) and kept_state(session) == live.to_json()
+
+
 def test_the_end_of_a_turn_reads_its_own_session_and_the_end_of_a_session_nothing(session, work):
     session("SessionStart", source="startup")
     session.transcript.write_text(json.dumps({"type": "assistant", "message": {"id": "m1", "content": [{"type": "text", "text": "Done."}]}}) + "\n")

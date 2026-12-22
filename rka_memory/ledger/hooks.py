@@ -108,21 +108,36 @@ def _read_json(path: Path) -> Any:
         return None
 
 
-def _remember_state(memory: Memory, session_id: str, state: State) -> None:
-    """Keep the session's state where the tool hooks find it: one runs before
-    and after every tool call, and may not read the log for it."""
-    _write_json(_state_file(memory, session_id), state.to_json())
+def _log_state(memory: Memory, session_id: str, *events: Event) -> State:
+    """Log events that give the session its state, and keep that state where
+    the tool hooks find it: one runs before and after every tool call, and may
+    not read the log for it. All under one lock, with the old state gone
+    first. So a hook killed on the way leaves none, and the next tool call
+    reads the log; and of a start and a prompt at the same moment, the later
+    to come keeps what both have logged."""
+    path = _state_file(memory, session_id)
+    with memory.ledger.exclusive("state", needed=False):
+        path.unlink(missing_ok=True)
+        memory.append(*events)
+        state = memory.session_state(session_id)
+        _write_json(path, state.to_json())
+    return state
 
 
 def _session_state(memory: Memory, session_id: str) -> tuple[State, str]:
     """The state a session runs in, as last kept, and its hash. Without it,
     as in a session the hooks were installed in the middle of, the log is read
     once, and what it says is kept: `{}`, with no hash, when it knows no start."""
-    kept = _read_json(_state_file(memory, session_id))
+    path = _state_file(memory, session_id)
+    kept = _read_json(path)
     if not isinstance(kept, dict):
-        state = memory.session_state(session_id)
-        kept = state.to_json() if state != State() else {}
-        _write_json(_state_file(memory, session_id), kept)
+        memory.current()  # the long read, before any other hook has to wait for the lock
+        with memory.ledger.exclusive("state", needed=False):
+            kept = _read_json(path)
+            if not isinstance(kept, dict):
+                found = memory.session_state(session_id)
+                kept = found.to_json() if found != State() else {}
+                _write_json(path, kept)
     state = State.from_json(kept)
     return state, state.hash() if kept else ""
 
@@ -178,8 +193,7 @@ def on_session_start(memory: Memory, payload: Mapping[str, Any]) -> Output:
         )
         state = state_mod.detect(Path(payload.get("cwd") or os.getcwd()), memory.cfg, model)
         changes = signals.detect_file_changes(world, sid, state, memory.cfg)
-    memory.append(adapter.session_start_event(payload, state, state.model_id), *changes)
-    _remember_state(memory, sid, state)
+    state = _log_state(memory, sid, adapter.session_start_event(payload, state, state.model_id), *changes)
     # One moment for the whole hook, so that the log is labelled once for it.
     now = clock_now()
     _start_checks(memory, sid, state, now)
@@ -515,15 +529,12 @@ def on_user_prompt_submit(memory: Memory, payload: Mapping[str, Any]) -> Output:
     repeat = signals.detect_repeat(world, msg, memory.cfg) if typed else None
     if repeat is not None:
         new.append(repeat)
-    if first:
-        task = state_mod.classify_task(prompt, memory.cfg)
-        new.append(adapter.task_class_judgment(sid, task, state.hash()))
-    memory.append(*new)
     if not first:
+        memory.append(*new)
         return None
+    task = state_mod.classify_task(prompt, memory.cfg)
+    state = _log_state(memory, sid, *new, adapter.task_class_judgment(sid, task, state.hash()))
     world = memory.current()
-    state = world.session(sid).state
-    _remember_state(memory, sid, state)
     packet = memory.deliver(
         sid, state, channel="prompt", exclude=frozenset(world.delivered_in(sid)), world=world
     )
@@ -871,8 +882,7 @@ def _end_and_hand_over(memory: Memory, session_id: str, ended: Event) -> None:
     edit it. The rest is for a detached process (`finish_session`), which
     mines after it."""
     pending = _pending(memory, session_id)
-    cached = _read_json(_state_file(memory, session_id))
-    state = State.from_json(cached) if isinstance(cached, dict) else State()
+    state, _ = _session_state(memory, session_id)
     if state.project and (pending / "_checks.json").is_file():
         ended = replace(ended, payload={**ended.payload, "end_check": "due"})
     owed = [_due(session_id, state)] if state.project and (memory.cfg.outcome.command or _has_pin(memory, state.project)) else []
