@@ -226,3 +226,16 @@ def test_a_torn_ledger_line_is_skipped_not_fatal(tmp_path):
     led.append([b])
     assert [e.id for e in led.read()] == [a.id, b.id]
     assert led.skipped == 1
+
+
+def test_the_event_schema_document_names_every_kind_and_who_may_write_it():
+    from pathlib import Path
+
+    from rka_memory.domain import KIND_ACTORS
+
+    text = (Path(__file__).resolve().parent.parent / "docs" / "LEDGER.md").read_text()
+    table = text.split("## Kinds and payloads")[1].split("\n## ")[0]
+    rows = [[cell.strip() for cell in line.split("|")[1:3]] for line in table.splitlines() if line.startswith("| ")][1:]
+    assert {kind: set(actors.split(", ")) for kind, actors in rows} == {k.value: {a.value for a in who} for k, who in KIND_ACTORS.items()}
+    assert len(rows) == len(KIND_ACTORS)
+    assert all(f"`{actor}`" in text for actor in {a.value for who in KIND_ACTORS.values() for a in who})

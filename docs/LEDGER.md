@@ -6,7 +6,7 @@ The ledger is an append-only list of events. Everything else (sessions, records,
 
 - `id`: `ev_` plus 13 hex digits of milliseconds plus 8 random hex digits. Events that the adapter may detect more than once use a derived id (`domain.derived_id`), so a second detection appends a duplicate that the projection ignores.
 - `ts`: ISO 8601, UTC.
-- `actor`: set by the adapter, never by the model. `domain.KIND_ACTORS` lists the actors each kind allows; constructing any other pair raises.
+- `actor`: set by the adapter, never by the model. `domain.KIND_ACTORS` lists the actors each kind allows; constructing any other pair raises. There are six: `user`, what a person typed or did; `app`, a prompt that a program composed (the Agent SDK, `claude -p`, Codex unless `prompts.author: user`), which is the turn's input but never the user's words ([PROMPT_AUTHORSHIP.md](PROMPT_AUTHORSHIP.md)); `model`, the agent or the miner; `tool`, what a tool of the agent's did; `env`, what the user's check printed; `runner`, rka-memory's own code.
 - `state_hash`: hash of the session `State` when the event was written (empty for engine events).
 
 The local spool is `~/.rka-memory/ledger.jsonl`. `rka-memory sync` copies it into an RKA Core project as journal entries (`type=log`, tags `rka-memory`, `rkm-kind:<kind>`, `rkm-session:<sid>` and `rkm-seq:<n>`, which counts up in ledger order, `request_id` = event id, so re-sending is idempotent). It goes on after the last event it sent, found by id, so lines removed by hand do not stop it. When that event is gone it reads what Core holds and sends the rest; an event that belongs before one Core already holds gets a fraction as its number (`rkm-seq:19/2`). It refuses a project that `rka-memory init` did not make. Core orders notes by a one-second `created_at`, so `rka-memory pull` restores ledger order from `rkm-seq`.
@@ -19,19 +19,24 @@ The Docker setup for dsh (`docker/dsh`, `scripts/dsh-docker`) mounts the same sp
 |---|---|---|---|
 | session_start | runner | `state` (State JSON), `source`, `cwd`, `transcript_path`, `model`, `harness` (`claude_code` or `dsh`), `parent_session` (set for dsh subagents) | none |
 | user_msg | user, app | `text` (whole up to 40,000 characters; one an application composed, up to `signals.payload_max_chars`), `sha`, `prompt_id`, and `cut_from`, the length of a longer prompt | support or counter |
+| user_said | user | `text`, `sha`, `cut_from`, as in `user_msg`: words an application vouches its user wrote, given outside the prompt (`Memory.said`) | support or counter |
 | tool_call | model | `tool`, `input` (one-line summary: Bash command, file path, skill name), `tool_use_id` | none |
 | tool_result | tool, env | `tool`, `tool_use_id`, `ok`, `summary` (truncated). From env: what the user's outcome check printed, `tool` = `outcome check`, `exit_code`, `output` (its tail) | support or counter |
 | file_write | tool | `path`, `pre_hash` (`absent` if new), `post_hash`, `tool`, `tool_use_id` | none |
-| exit_code | tool, runner | `code`, `command`, `tool_use_id` | support if code 0, else counter |
+| file_snapshot | tool | a file a shell command left changed, kept so that taint can read it: `tool`, `tool_use_id`, `path`, `hash` of the kept content, or `marks` (hashes of its words) for a `.env` or git-ignored file, or `unstored` when neither was kept. With no `path`: the command changed more than the scan keeps, and `tests` names the test files among it | none |
+| assistant_msg | model | `text`, what the agent said to the user, kept so that taint can read it; a clipped one has `full_hash` | none |
+| exit_code | tool, runner | `code`, `command`, `tool_use_id`; `tests_seen`, how many tests the command's closing summary says ran, when it has one | support if code 0, else counter |
 | test_result | tool, runner | `passed`, `command`, `tool_use_id` | support if passed, else counter |
 | user_edit | user | `path`, `write_event_id`, `write_session_id`, `lines_added`, `lines_removed` | support or counter |
 | user_undo | user | `path`, `write_event_id`, `write_session_id` | counter |
 | user_repeat | user | `prompt_event_id`, `matched_event_id` (in an earlier session of the same project, whose trial outcome it makes bad), `similarity` | support |
 | user_confirm | user | `record_id` | support, always inside scope |
 | user_reject | user | `record_id`, `reason` | counter, always inside scope |
+| user_amend | user | what an `rkm` command other than confirm or reject changed: `op` (qualify, correct, replace, update, close or defeat), `target`, and as the op needs them `text`, `condition` (one state field and its value), `link` (the evidence link defeated) and `record_id` (the new version it wrote) | support for the record it wrote |
+| tests_pinned | user | `rka-memory tests pin`: `project`, `files` (the user's test and configuration files by content hash), `tests` (each Python test's name and literals), and `left_out`, `too_large` and `links`, files it did not pin | none |
 | session_end | runner | `reason`, `tokens_total`, `tokens_before_first_write`, `first_write_seen`; `end_check: due` when a background process still compares the session's tests with its start | none |
-| packet_delivered | runner | `record_ids` in rendered order, `arm` (gated, stated, none, ungated), `channel` (session_start, prompt, mcp, skills; `hints` in ledgers written before Design v2 layer 2), `omitted_count`, `ledger_revision`, `budget_tokens`, `view_hash` (sha256 of the text the agent received) | none |
-| record_proposed | model | a `RecordSpec` (`record_id`, `kind`, `content`, `scope`, `falsifier`, `confidence`, `steps`, `acceptance_check`, `depends_on`, `supersedes`) plus `mined_from_session`, and `restates`, the record whose rule a stated rule says in other words | none |
+| packet_delivered | runner | `record_ids` in rendered order, `arm` (gated, stated, ungated, sourced, notepad, none), `channel` (session_start, prompt, mcp, skills; `hints` in ledgers written before Design v2 layer 2), `omitted_count`, `ledger_revision`, `budget_tokens`, `view_hash` (sha256 of the text the agent received), `tokens`, `status` (how many failed pinned tests the start reported), `trial_omitted` (treated records the budget left out) | none |
+| record_proposed | model, runner | a `RecordSpec` (`record_id`, `kind`, `content`, `scope`, `falsifier`, `confidence`, `steps`, `acceptance_check`, `depends_on`, `supersedes`, `about`, `refines`, `implements`, `alternatives`, `reason`, `cites`, `claimed_by`, `observed`). The runner proposes what the user's check printed and the command it saw run the tests. The miner's proposals also carry `mined_from_session`, and `restates` when a rule the user stated says another record's rule in other words | none |
 | evidence_linked | model, runner | `record_id`, `event_id`, `polarity`, `reason` | none (it points at evidence) |
 | rung_change | runner | `record_id`, `from`, `to`, `cause_ids`, `reason`, `since`, `acceptance_check` (on L3). Since Design v2 layer 2 a derived audit event: the kernel never reads it | none |
 | scope_narrowed | runner | `record_id`, `field`, `value`, `cause_ids`. Written only by the v1 engine; still folded into the record's scope as an applicability condition | none |
