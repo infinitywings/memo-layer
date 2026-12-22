@@ -47,7 +47,7 @@ E0b, E0d and E1 came before the documents began. Their scripts are `scripts/e0b_
 - **What the results show so far.** The gain comes from information the agent had no other way to get: the runner's sentence about a hidden failure (E8, E9), the user's own tests (E5). A model that passes the same sentence on loses little. Harm to outcomes is shown only for planted false claims (E2, E4). E8 and E9 rest on five tasks and one model, and [E10](E10.md) repeats them on more.
 - **Baselines.** No published memory system has been run on our streams. E9's writer uses Reflexion's prompt, without the test output Reflexion was built for. [E11](E11.md) is to run Dynamic Cheatsheet and a plain log of past failures.
 - **Scale.** Two repositories and 19 tasks on the public benchmark. Another benchmark is separate work.
-- **Threshold mode.** Its removal needs 25 scenario files rewritten (DESIGN_V4 Section 6) and the 68 tests that label under it alone dropped.
+- **Threshold mode.** Its removal needs 25 scenario files rewritten (DESIGN_V4 Section 6) and the 67 tests that label under it alone dropped.
 - **Not verified live.** The confirm path of a runner-proposed record with a real agent. The status report beside other records, or on a second model. Only the Claude Code adapter writes `tests_seen`; dsh and Codex are not wired.
 - **Review list.** Off until `review.per_session` is set.
 
