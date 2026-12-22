@@ -152,6 +152,14 @@ def test_a_line_on_trial_does_not_claim_the_trial_passed():
     assert rid in text and "did better" not in text
 
 
+def test_a_trials_winner_says_what_vouches_for_it():
+    """views.source_clause: the other side of the line above."""
+    lg, rid = on_trial([("treated", True, 0.5), ("withheld", False, 0.5)] * 4)
+    world, c = project(lg.events), attested(**CHECK)
+    [line] = views.packet(world, label(world, c, lg.clock), c, HERE, arm="gated", channel="session_start").core
+    assert line.text.endswith("(Source: the memory system's inference; in a randomized test, sessions that received it did better.)")
+
+
 def test_the_guard_covers_a_config_kept_elsewhere(monkeypatch, tmp_path):
     """guard.protected_forms: the config may be anywhere `RKA_MEMORY_CONFIG` says."""
     config = tmp_path / "conf" / "mem.yaml"
