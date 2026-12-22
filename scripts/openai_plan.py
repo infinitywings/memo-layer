@@ -687,9 +687,10 @@ def logout(paths: Paths) -> int:
     return 0
 
 
-def serve(paths: Paths, host: str, port: int) -> int:
+def serve(paths: Paths, host: str, port: int, stall: float = STALL_SECONDS) -> int:
     client = httpx.Client(timeout=httpx.Timeout(600, connect=30))
     proxy = Proxy(paths, Tokens(paths, client), client)
+    proxy.stall_seconds = stall
     proxy.tokens.access()
     server = ThreadingHTTPServer((host, port), handler_for(proxy))
     server.daemon_threads = True
@@ -707,6 +708,7 @@ def main(argv: list[str]) -> int:
     ap.add_argument("--dir", type=Path, default=Path(os.environ.get("RKM_OPENAI_PLAN_DIR") or DEFAULT_DIR))
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8790)
+    ap.add_argument("--stall", type=float, default=STALL_SECONDS, help="serve: end a stream that shows no progress for this many seconds")
     ap.add_argument("--callback-port", type=int, default=CALLBACK_PORT)
     ap.add_argument("--no-browser", action="store_true", help="print the sign-in URL without opening it")
     args = ap.parse_args(argv)
@@ -715,7 +717,7 @@ def main(argv: list[str]) -> int:
         if args.command == "login":
             return login(paths, args.callback_port, not args.no_browser)
         if args.command == "serve":
-            return serve(paths, args.host, args.port)
+            return serve(paths, args.host, args.port, args.stall)
         return {"status": status, "models": models, "logout": logout}[args.command](paths)
     except PlanError as exc:
         print(f"openai_plan: {exc}", file=sys.stderr)
