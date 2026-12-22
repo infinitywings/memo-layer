@@ -270,15 +270,16 @@ CX=$(ls -d "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/memo-layer/rka-memory/*/ 
 codex mcp add rka-memory -- "${CX}bin/rka-memory" mcp
 ```
 
-Then the Codex `codex_dir` setting in 3b, and for Antigravity, steps 1 and 2 of
-3c (an entry made before this release lacks `--project-from-agent`).
-Tell the user to start new sessions, and in Codex to trust the hooks again
-in `/hooks` (Codex skips hooks that changed until they are re-trusted).
+Then, for Antigravity, steps 1 and 2 of 3c (an entry made before this release
+lacks `--project-from-agent`). For Codex, ask the user to add the `codex_dir`
+setting of 3b if it is missing. Tell the user to start new sessions, and in
+Codex to trust the hooks again in `/hooks` (Codex skips hooks that changed
+until they are re-trusted).
 
 Then read "Upgrading: what you must do" at the top of
-[CHANGELOG.md](CHANGELOG.md) and tell the user which points apply to them. Do
-not change their `~/.rka-memory/config.yaml` yourself: the agent's tools may
-not read or write it.
+[CHANGELOG.md](CHANGELOG.md) and tell the user which points apply to them. The
+user makes every change to `~/.rka-memory/config.yaml`: once rka-memory is
+installed, a hook denies your tools that directory.
 
 ## Uninstall
 

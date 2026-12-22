@@ -8,12 +8,12 @@ Follow "Upgrade" in [INSTALL.md](INSTALL.md), start new sessions, and run `rka-m
 
 - **You type your own prompts in Codex or dsh.** Set `prompts: {author: user}` in `~/.rka-memory/config.yaml`. Until you do, your rules are not learned there, and `rkm confirm` goes to the model like any other text.
 - **Codex.** Trust the changed hooks again in `/hooks`.
-- **Hardened install.** Run `uv tool install . --reinstall` and then the same `install-hooks` command again.
+- **Hardened install.** In the updated clone, run `uv tool install . --reinstall` and then the same `install-hooks` command again.
 - **Antigravity.** The MCP entry needs `"args": ["mcp", "--project-from-agent"]`. With the old entry `memory_packet` returns an error that names the switch.
 - **You set `RKA_MEMORY_DIR` but not `RKA_MEMORY_CONFIG`.** The config is now `config.yaml` in that directory. Move your file there or set `RKA_MEMORY_CONFIG`. Until then the defaults apply, and they send session text to the miner.
 - **RKA Core with a project you made by hand.** Sync refuses it now. Take `core.project_id` out of the config and run `rka-memory init`.
 - **Tests you already pinned, in a project with `.pytest.ini`, `pytest.toml` or `.pytest.toml`.** Run `rka-memory tests pin` again.
-- **Rules you stated before.** A few may fall back to L1, because their words were cut from a sentence that negates them or asks a question. `rka-memory doctor` counts them, and `rkm confirm <id>` settles each.
+- **Rules you stated before.** A few may fall back to L1. Look for them in `rka-memory status`; `rkm confirm <id>` settles each. `doctor` counts those whose words were cut from a sentence that negates them or asks a question. It does not count those that rested only on 一直, or on a standing phrase found inside a longer word.
 
 ### Your rules
 
@@ -43,7 +43,7 @@ Follow "Upgrade" in [INSTALL.md](INSTALL.md), start new sessions, and run `rka-m
 
 ### Your tests as the check
 
-- New: `rka-memory tests pin` marks tests you wrote as your check. When a session ends, your version of them runs on the work the agent left. A failure that comes back in a second session becomes a validated record.
+- New: `rka-memory tests pin` marks tests you wrote as your check. When a session ends, your version of them runs on the work the agent left. A failure that comes back in a second session becomes a validated record. Nothing runs until `checks.isolation.python` and `checks.isolation.confine` are set.
 - New: after such a failure the next session starts with a report of which tests failed. It is the state of your check and not a rule. `packet.status`, on by default.
 - New: `checks.isolation.confine: auto`, a sandbox for your check that comes with the package: bubblewrap on Linux and sandbox-exec on macOS. It is off until you set it. The macOS version has not been run on a Mac yet.
 - The check runs in the background, so Claude Code's limit of 1.5 seconds on session-end hooks no longer cuts it off, and `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` is no longer needed. A new session in the same project waits up to 10 seconds for the result.

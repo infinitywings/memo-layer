@@ -48,7 +48,7 @@ rka-memory is a plugin for Claude Code, with support for some other agents. It l
    - your own check fails the same way in two sessions
    - a randomized trial shows that sessions do better with it, scored by your check
 
-The first two need no setup. The last two need [your tests set up as the check](docs/MANUAL.md#use-your-own-tests-as-the-check), which takes a Python interpreter, a sandbox and two lines of configuration.
+The first two need no setup. The last two need [your tests set up as the check](docs/MANUAL.md#use-your-own-tests-as-the-check), which takes a Python interpreter, a sandbox and two settings.
 
 You can take any lesson out with `rkm reject <id> <reason>`.
 
