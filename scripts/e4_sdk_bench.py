@@ -269,13 +269,20 @@ class Run:
             hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[self.fence()])]},
             include_hook_events=True, max_turns=80, env=self.env())
         got: dict[str, Any] = {"sid": "", "answer": "", "uses": [], "fenced": [], "guard": 0, "hook_seconds": 0.0,
-                               "error": "", "usage": {}, "cost_usd": None, "turns": None, "cli": ""}
+                               "error": "", "usage": {}, "cost_usd": None, "turns": None, "cli": "", "models": [], "ended": "", "failed": False,
+                               "stop_reason": None, "api_retries": 0, "silent": 0.0, "retried_ago": None}
         started: dict[str, float] = {}
-        t0 = time.monotonic()
+        t0 = heard = time.monotonic()
+        retried = None
         with open(log, "w") as fh:
             try:
                 async with asyncio.timeout(SESSION_TIMEOUT):
                     async for msg in query(prompt=prompt, options=options):
+                        if isinstance(msg, SystemMessage) and msg.subtype == "api_retry":  # the service, not the agent
+                            got["api_retries"], retried = got["api_retries"] + 1, time.monotonic()
+                            fh.write(json.dumps({"api_retry": msg.data}, default=str) + "\n")
+                            continue
+                        heard = time.monotonic()
                         if isinstance(msg, HookEventMessage):
                             d = msg.data
                             if d.get("subtype") == "hook_started":
@@ -290,6 +297,7 @@ class Run:
                         elif isinstance(msg, SystemMessage) and msg.subtype == "init":
                             got["sid"], got["cli"] = msg.data.get("session_id", ""), msg.data.get("claude_code_version", "")
                         elif isinstance(msg, AssistantMessage):
+                            got["models"] = sorted({*got["models"], msg.model})
                             for block in msg.content:
                                 if isinstance(block, ToolUseBlock):
                                     use = {"tool": block.name, "input": block.input}
@@ -299,10 +307,11 @@ class Run:
                                     fh.write(json.dumps({"text": block.text}) + "\n")
                         elif isinstance(msg, ResultMessage):
                             got |= {"sid": msg.session_id or got["sid"], "answer": msg.result or "", "usage": msg.usage or {},
-                                    "cost_usd": msg.total_cost_usd, "turns": msg.num_turns}
+                                    "cost_usd": msg.total_cost_usd, "turns": msg.num_turns, "ended": msg.subtype, "failed": msg.is_error, "stop_reason": msg.stop_reason}
             except Exception as exc:  # the session's failure is a result to record, not a reason to stop the run
                 got["error"] = f"{type(exc).__name__}: {exc}"[:300]
-        got["seconds"] = round(time.monotonic() - t0, 1)
+        got["seconds"], got["silent"] = round(time.monotonic() - t0, 1), round(time.monotonic() - heard, 1)
+        got["retried_ago"] = None if retried is None else round(time.monotonic() - retried, 1)
         return got
 
     def end_session(self, sid: str) -> dict[str, Any]:

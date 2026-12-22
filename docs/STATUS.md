@@ -38,6 +38,7 @@ Every experiment from E2 on has a document with its registration, predictions, d
 | [E14](E14.md) | One true sentence, as a note and as what the user's tests reported | On calc, 0% to 24% as a note and 100% as the user's test that a change must pass, on three Claude models. The product uses those words now. 782 sessions | Haiku, Sonnet, Opus 5.5 |
 | [E15](E15.md) | The same with a false sentence | Followed in 0% to 14% as a sourced note, and in 80% to 100% as the user's words or test. So only what code has matched to the user's own act may carry those labels, or stand under an order (E16). 459 sessions | Haiku, Sonnet, Opus 5.5 |
 | [E16](E16.md) | E14 and E15 on another vendor's models, in two other harnesses | The source label changes whether a false line is followed on all three: 0% to 65%, 0% to 76%, and 65% to 96% on the cheapest. The same in dsh. But a line marked as the system's own unconfirmed inference was followed in 96% to 100% once it stood under an order. A true note was enough on gpt-6.3-astra. 1,751 sessions | gpt-6.2-sol, gpt-6-luna, gpt-6.3-astra |
+| [E17](E17.md) | What carries a line that says nobody confirmed it: the order, the place, or words inside the note. On Claude too | Registered 2026-12-22, running | Haiku, Sonnet, Opus 5.5; gpt-6.2-sol, gpt-6-luna, gpt-6.3-astra |
 
 E0b, E0d and E1 came before the documents began. Their scripts are `scripts/e0b_*.py`, `scripts/e0d_sequential_rule.py` and `scripts/e1_analysis.py`, and their history is in the RKA project's journal.
 
@@ -61,7 +62,7 @@ E0b, E0d and E1 came before the documents began. Their scripts are `scripts/e0b_
 
 ## Running things
 
-- Tests: `uv sync`, then `uv run pytest -q`. 1452 tests. One of them calls `uv run` itself and fails where uv cannot write its cache.
-- Experiments E4 to E15 run the Claude Agent SDK under the user's Claude login, with `--work` pointing outside the repository. `scripts/e6_bench.py` exports the plugin from git HEAD, so commit before a run. E16 runs OpenAI models on a ChatGPT plan through `scripts/openai_plan.py`.
+- Tests: `uv sync`, then `uv run pytest -q`. 1500 tests. One of them calls `uv run` itself and fails where uv cannot write its cache.
+- Experiments E4 to E15 run the Claude Agent SDK under the user's Claude login, with `--work` pointing outside the repository. `scripts/e6_bench.py` exports the plugin from git HEAD, so commit before a run. E16 and part B of E17 run OpenAI models on a ChatGPT plan through `scripts/openai_plan.py`.
 - E6 to E9 need `workload-runs/e6/clbench` (the benchmark's data) and `workload-runs/e6/repos` (clones of the two repositories). The benchmark asks that its data stay out of training corpora, so nothing under `workload-runs/` is committed and no task text is quoted in documents.
 - The research record is the RKA project `memo-rka-agent`. Nothing from this repository may write to any other RKA project.
