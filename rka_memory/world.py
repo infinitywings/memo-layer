@@ -162,6 +162,18 @@ class World:
         """The user's revision-mode replacements of a record, oldest first."""
         return [a for a in self.amendments if a.revision and a.target == record_id]
 
+    def wordings(self, record_id: str) -> list[str]:
+        """The other records that say this record's rule in other words, by
+        what the rule extractor said each new one restates, in log order."""
+        pairs = [(r.id, r.proposed.payload["restates"]) for r in self.records.values() if r.proposed.payload.get("restates")]
+        same, size = {record_id}, 0
+        while size < len(same):
+            size = len(same)
+            for a, b in pairs:
+                if a in same or b in same:
+                    same |= {a, b}
+        return [rid for rid in self.records if rid in same and rid != record_id]
+
     @property
     def revision(self) -> int:
         return len(self.events)

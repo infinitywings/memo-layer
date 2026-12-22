@@ -34,6 +34,7 @@ from rka_memory.domain import (
     quoted,
     standing_problem,
     testimony,
+    unstopped,
 )
 
 PROMPT = Template(Path(__file__).with_name("extract_prompt.md").read_text(encoding="utf-8"))
@@ -128,7 +129,7 @@ def _text(value: Any) -> str | None:
 def _rule(i: int, raw: Any) -> Rule | tuple[str, str]:
     if not isinstance(raw, dict):
         return (f"rule {i}", "not a JSON object")
-    quote = collapse(raw.get("quote") or "")
+    quote = unstopped(raw.get("quote") or "")
     label = f"rule {i}: {quote[:60]}"
     try:
         kind = RecordKind(raw.get("kind"))

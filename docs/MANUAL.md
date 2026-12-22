@@ -34,7 +34,7 @@ Type these as your whole prompt in Claude Code. The hook records them as yours a
 | Command | What it does |
 |---|---|
 | `rkm confirm <id>` | Validates a record |
-| `rkm reject <id> <reason>` | Withdraws a record and what depends on it |
+| `rkm reject <id> <reason>` | Withdraws a record and what depends on it. If you also stated the rule in other words, the reply names those records, which stay in force |
 | `rkm qualify <id> <text>` | Adds a condition, exception or limit |
 | `rkm correct <id> <text>` | Changes the wording |
 | `rkm replace <id> <text>` | Replaces a record that was wrong |

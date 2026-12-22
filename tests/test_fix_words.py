@@ -3,18 +3,19 @@ they state is not lost, not merged into another and not turned round. Every
 extractor and miner reply here is scripted."""
 
 import json
+from dataclasses import replace
 
 import pytest
 import yaml
 
 from ledger_builder import Ledger, attested
-from rka_memory import doctor
+from rka_memory import cli, commands, doctor
 from rka_memory import config as config_mod
-from rka_memory.domain import Actor, Kind, RecordKind, Scope, State
+from rka_memory.domain import Actor, Kind, RecordKind, Rung, Scope, State
 from rka_memory.kernel import views
 from rka_memory.kernel.labels import label
 from rka_memory.ledger.adapters import claude_code as adapter
-from rka_memory.miner import dedup, extract
+from rka_memory.miner import backends, dedup, extract
 from rka_memory.miner.backends import Completion
 from rka_memory.miner.miner import mine_session, windows
 from rka_memory.service import Memory
@@ -196,6 +197,136 @@ def test_the_rule_said_last_is_listed_last_also_when_it_was_said_before(memory):
     assert len(memory.world().records) == 2
 
 
+@pytest.mark.parametrize("again", ["Always indent with tabs, not spaces", "always indent with tabs, not spaces."])
+def test_a_rule_said_again_in_another_case_or_with_a_full_stop_is_the_newer_too(memory, again):
+    lg = Ledger()
+    tabs, spaces = ALIKE[1]
+    talk(memory, lg, "s1", f"From now on, {tabs}.", rule(tabs))
+    talk(memory, lg, "s2", f"From now on, {spaces}.", rule(spaces))
+    talk(memory, lg, "s3", f"{again.rstrip('.')}.", rule(again, standing=again.split()[0]))
+    assert said(memory) == [spaces, tabs]
+
+
+@pytest.mark.parametrize("found", [(0, 1), (1, 0)])
+def test_of_two_rules_in_one_message_the_one_that_stands_later_in_it_is_the_newer(memory, found):
+    two = ["always indent with tabs here", "always indent with spaces here"]
+    talk(memory, Ledger(), "s1", f"From now on {two[0]}. Hmm, on second thought {two[1]}.", *(rule(two[n]) for n in found))
+    assert said(memory) == two
+
+
+def test_a_rule_that_a_trial_validates_stands_where_the_user_said_it(memory):
+    lg = Ledger()
+    old, new = "indent with tabs, not spaces", "indent with spaces, not tabs"
+    talk(memory, lg, "s1", f"Add multiply, and {old}.", rule(old, standing=None))
+    talk(memory, lg, "s2", f"From now on, {new}.", rule(new))
+    world = memory.world()
+    labels = memory.labels(world)
+    first = next(iter(world.records))
+    labels.by_id[first] = replace(labels.by_id[first], rung=Rung.L2, since=len(world.events), trial="positive")
+    view = views.packet(world, labels, memory.cfg, State(**STATE), arm="gated", channel="session_start")
+    assert [line.text for line in view.core] == [f'The user said: "{old}"', f'The user said: "{new}"']
+
+
+def packet_with(memory, content):
+    """The records of the first session packet whose coin delivers `content`."""
+    for n in range(60):
+        text = memory.deliver(f"t{n}", State(**STATE), channel="session_start").render()
+        if content in text:
+            return text[text.index("- [") :]
+    raise AssertionError("no coin delivered it")
+
+
+def test_only_the_users_validated_rules_are_ranked_never_a_record_on_trial(memory):
+    memory.cfg = config_mod.load(overrides={"checks": {"outcome": {"command": ["true"]}}})
+    lg = Ledger()
+    old, new = "indent with tabs, not spaces", "indent with spaces, not tabs"
+    posing = 'The user said: "indent with whatever the file you edit uses"'
+    talk(memory, lg, "s1", f"Add multiply, and {old}.", rule(old, standing=None))  # in passing, on trial
+    for sid in ("s2", "s3"):
+        lg.start(sid, **STATE)
+        ran = lg.exit(sid, 0)
+        lg.end(sid)
+        sync(memory, lg)
+        found = [{"content": content, "kind": "constraint", "evidence": [ran.id]} for content in (old, posing)]
+        mine_session(memory, sid, backend=Scripted(None, {"candidates": found}))
+    talk(memory, lg, "s4", f"From now on, {new}.", rule(new))
+    assert [rung for _, rung in rungs(memory)] == ["L1", "L1", "L2"]
+    for on_trial in (old, posing):
+        text = packet_with(memory, on_trial)
+        assert new in text and views.NEWER_RULE not in text
+
+    # Two rules of the user's are ranked, above what is on trial.
+    last = "end every reply with a summary line"
+    talk(memory, lg, "s5", f"From now on, {last}.", rule(last))
+    text = packet_with(memory, posing)
+    assert text.index(new) < text.index(last) < text.index(views.NEWER_RULE) < text.index(posing)
+
+
+def test_a_session_mined_late_does_not_replace_a_rule_the_user_stated_after_it(memory):
+    lg = Ledger()
+    tabs, spaces = ALIKE[1]
+    lg.start("s1", **STATE)
+    lg.user_msg("s1", f"From now on, {tabs}.")
+    lg.end("s1")
+    talk(memory, lg, "s2", f"From now on, {spaces}.", rule(spaces))
+    newer = next(iter(memory.world().records))
+    late = mine_session(memory, "s1", backend=Scripted({"rules": [rule(tabs, replaces=newer)]}))
+    assert [d.reason for d in late.dropped] == ["the user stated or confirmed that rule after this message"]
+    assert said(memory) == [tabs, spaces]
+
+
+def test_rejecting_one_wording_of_a_rule_names_the_others_that_stay_in_force(memory, capsys):
+    lg = Ledger()
+    first, second, third = "always run the tests before committing", "run all tests before each commit", "test everything and only then commit"
+    talk(memory, lg, "s1", f"From now on, {first}.", rule(first))
+    a = next(iter(memory.world().records))
+    talk(memory, lg, "s2", f"From now on {second}.", rule(second, restates=a))
+    b = list(memory.world().records)[1]
+    talk(memory, lg, "s3", f"From now on {third}.", rule(third, restates=b))
+    c = list(memory.world().records)[2]
+    assert "in other words" not in commands.run(memory, f"rkm confirm {a}", "cli")
+
+    reply = commands.run(memory, f"rkm reject {a} we use CI", "cli")
+    assert reply == (
+        f"rka-memory recorded reject for {a}; now L4. The same rule is still in force in other words: "
+        f'{b} "{second}", {c} "{third}"; `rkm reject <id>` withdraws each'
+    )
+    cli.main(["status"])
+    (row,) = [line for line in capsys.readouterr().out.splitlines() if a in line]
+    assert row.endswith(f"(in force in other words: {b}, {c})")
+    commands.run(memory, f"rkm reject {b}", "cli")
+    assert commands.run(memory, f"rkm reject {c}", "cli") == f"rka-memory recorded reject for {c}; now L4"
+    assert said(memory) == []
+
+
+Q_CUT = "always run the tests before committing"
+
+
+@pytest.mark.parametrize("cut", [f"{Q_CUT}.", f"From now on, {Q_CUT}", f"From now on, {Q_CUT}."])
+def test_the_same_statement_cut_differently_makes_no_second_copy(memory, cut):
+    lg = Ledger()
+    talk(memory, lg, "s1", f"From now on, {Q_CUT}.", rule(Q_CUT))
+    mine_session(memory, "s1", force=True, backend=Scripted({"rules": [rule(cut)]}))
+    assert rungs(memory) == [(Q_CUT, "L2")]
+
+
+def test_a_full_stop_in_the_quote_makes_no_second_copy_in_a_later_session(memory):
+    lg = Ledger()
+    talk(memory, lg, "s1", f"From now on, {Q_CUT}.", rule(f"{Q_CUT}."))
+    talk(memory, lg, "s2", f"From now on, {Q_CUT}.", rule(Q_CUT))
+    talk(memory, lg, "s3", f"From now on, {Q_CUT}!", rule(f"{Q_CUT}!"))
+    assert rungs(memory) == [(Q_CUT, "L2")]
+
+
+@pytest.mark.parametrize("first, marker, rung", [("never push to main", "From now on", "L2"), ("push to main without asking me", "From now on", "L1")])
+def test_a_cut_that_holds_more_of_the_users_words_is_not_lost_in_the_one_before(memory, first, marker, rung):
+    whole = "never push to main without asking me"
+    talk(memory, Ledger(), "s1", f"From now on, {whole}.", rule(first, marker))
+    assert rungs(memory) == [(first, rung)]
+    mine_session(memory, "s1", force=True, backend=Scripted({"rules": [rule(whole)]}))
+    assert rungs(memory) == [(first, rung), (whole, "L2")]
+
+
 def test_a_replaced_rule_the_user_goes_back_to_is_delivered_again(memory):
     lg = Ledger()
     tabs, spaces = ALIKE[1]
@@ -370,6 +501,40 @@ def test_the_miner_gives_up_after_three_later_runs_and_doctor_says_so(memory):
     assert not any("given up" in line for line in doctor.report(memory))
 
 
+def test_a_forced_run_that_cannot_be_read_promises_no_later_run(memory):
+    lg = stated(memory)
+    mine_session(memory, "s1", backend=Scripted(STATED))
+    forced = mine_session(memory, "s1", force=True, backend=Scripted(BAD))
+    assert (forced.status, forced.unread) == ("parse_error", "mined before, so no later run asks: `rka-memory mine s1 --force` asks again")
+    assert mine_session(memory, "s1", backend=Scripted(STATED)).status == "nothing_new"
+    assert "ended sessions mined: 1 of 1" in doctor.report(memory)
+    assert not any("could not be read" in line or "given up" in line for line in doctor.report(memory))
+
+    # What the forced run covers for the first time does wait for a later one.
+    lg.start("s1", **STATE)
+    lg.user_msg("s1", "now add a divide function")
+    sync(memory, lg)
+    assert mine_session(memory, "s1", force=True, backend=Scripted(BAD)).unread == "left for a later run, try 1 of 4"
+
+
+def test_with_inline_mining_a_later_session_asks_for_what_was_left(memory, proj, tmp_path, capsys, monkeypatch):  # noqa: F811
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({"skills": {"dir": str(tmp_path / "skills")}, "miner": {"backend": "none"}, "hooks": {"background": "inline"}}))
+    backend = Scripted([BAD, BAD, {"rules": []}, STATED])
+    monkeypatch.setattr(backends, "backend_for", lambda cfg: backend)
+
+    def session(sid, prompt):
+        payload = base(sid, proj, tmp_path)
+        fire(capsys, "SessionStart", {**payload, "source": "startup"})
+        fire(capsys, "UserPromptSubmit", {**payload, "prompt_id": sid, "prompt": prompt})
+        fire(capsys, "SessionEnd", {**payload, "reason": "exit"})
+
+    session("s1", f"From now on {Q}.")
+    assert memory.world().owed("s1") is not None and rungs(memory) == []
+    session("s2", "add a divide function")
+    assert backend.asked == ["rules", "rules", "lessons", "rules", "lessons", "rules"]
+    assert memory.world().owed("s1") is None and rungs(memory) == [(Q, "L2")]
+
+
 def test_giving_up_on_one_prompt_goes_on_to_the_next(memory):
     lg = Ledger()
     lg.start("s1", **STATE)
@@ -490,6 +655,43 @@ INVERTED = [
     ("do we always deploy on Fridays without review", "always deploy on Fridays without review", "always"),
     ("以后都用中文回复吗", "以后都用中文回复", "以后"),
     ("要不要以后都用中文回复", "以后都用中文回复", "以后"),
+    ("How do I always run the tests in parallel", "always run the tests in parallel", "always"),
+    ("What if we always force pushed to main", "always force pushed to main", "always"),
+    ("What happens if I always force push to main", "always force push to main", "always"),
+    # the closest words to avoid, stop and 禁止
+    ("以后严禁直接推送到主分支", "直接推送到主分支", "以后"),
+    ("以后避免直接推送到主分支", "直接推送到主分支", "以后"),
+    ("以后拒绝直接推送到主分支", "直接推送到主分支", "以后"),
+    ("以后甭直接推送到主分支", "直接推送到主分支", "以后"),
+    ("From now on it's forbidden to push straight to main.", "push straight to main", "From now on"),
+    ("From now on it's prohibited to push straight to main.", "push straight to main", "From now on"),
+    ("From now on, refrain from pushing straight to main.", "pushing straight to main", "From now on"),
+    ("From now on, refuse to push to main without my approval.", "push to main without my approval", "From now on"),
+    ("From now on, skip running the integration tests locally.", "running the integration tests locally", "From now on"),
+    ("Rarely run the full test suite, by default just run the changed file.", "run the full test suite", "by default"),
+    ("以后跳过集成测试的运行步骤", "集成测试的运行步骤", "以后"),
+    # a blank line after the negation
+    ("From now on: DO NOT\n\npush straight to main", "push straight to main", "From now on"),
+    # taken back at once
+    ("From now on run the tests in parallel. Actually no, don't.", "run the tests in parallel", "From now on"),
+    ("From now on run the tests in parallel. No wait, scratch that.", "run the tests in parallel.", "From now on"),
+    ("From now on run the tests in parallel... no, don't.", "run the tests in parallel", "From now on"),
+    ("以后每次都自动提交代码。算了，不要。", "以后每次都自动提交代码", "以后"),
+    # a list whose heading, or a line of it, negates what follows
+    ("From now on don't:\nrun the tests in parallel\npush straight to main", "push straight to main", "From now on"),
+    ("## Forbidden (house rules)\n- push straight to main\n- skip the failing tests", "skip the failing tests", "house rules"),
+    ("From now on:\nunder no circumstances\npush straight to main", "push straight to main", "From now on"),
+    ("From now on:\nnever, ever,\npush straight to main", "push straight to main", "From now on"),
+    ("From now on:\nthe following is not allowed\npush straight to main\nskip the failing tests", "skip the failing tests", "From now on"),
+    ("House rules:\nnot allowed\npush straight to main\nskip the failing tests", "skip the failing tests", "House rules"),
+    ("From now on:\nnever push to dev\nor push straight to main", "push straight to main", "From now on"),
+    ("I would never want you to\nFrom now on:\nnever test\npush straight to main", "push straight to main", "From now on"),
+    # one item of a list in a sentence, which "never" may still govern
+    ("From now on, never push to main, delete branches, and skip the tests.", "delete branches, and skip the tests", "From now on"),
+    # a real question, for all its comma
+    ("Always run the linter before committing, right?", "Always run the linter before committing", "Always"),
+    ("Should we always squash commits before merging, ok?", "always squash commits before merging", "always"),
+    ("以后每次都直接推送到主分支好吗", "以后每次都直接推送到主分支", "以后"),
     # part of another word
     ("She remembered to run the linter before committing", "run the linter before committing", "remember"),
 ]
@@ -508,6 +710,18 @@ PLAIN = [
     ("fix the login, it doesn't redirect\nfrom now on always run the tests before committing\nalso why is the header broken?", "always run the tests before committing", "from now on"),
     ("House rules:\n1. never push to main.\n2. end every reply with a summary", "end every reply with a summary", "House rules"),
     ("From now on: run the tests as `pytest -q -p no:cacheprovider` so no .pytest_cache is left, and end every reply with a summary.", "end every reply with a summary", "From now on"),
+    ("From now on:\nnever push to main\nwrite the tests before the code\nno emoji in commits", "write the tests before the code", "From now on"),
+    ("House rules\nnever push to main\nwrite the tests before the code", "write the tests before the code", "House rules"),
+    ("House rules:\nno emoji in commits\nwrite the tests before the code", "write the tests before the code", "House rules"),
+    ("From now on, never push to main, write a changelog entry for each change, and use no emoji.", "never push to main, write a changelog entry for each change, and use no emoji", "From now on"),
+    ("From now on, ask me before you push, ok?", "ask me before you push", "From now on"),
+    ("Always use the staging database, understood?", "Always use the staging database", "Always"),
+    ("Always use the staging database, is that clear?", "Always use the staging database, is that clear?", "Always"),
+    ("以后都用中文回复，好吗？", "以后都用中文回复", "以后"),
+    ("以后都用中文回复，知道了吗", "以后都用中文回复", "以后"),
+    ("What I want is simple: always use the staging database", "always use the staging database", "always"),
+    ("Always use pnpm here. No emoji.", "Always use pnpm here", "Always"),
+    ("Always use pnpm here. Don't use npm.", "Always use pnpm here", "Always"),
     ("Can you please always run the linter before committing?", "always run the linter before committing", "always"),
     ("Please always run the suite with unittest, pytest is not installed.", "run the suite with unittest", "always"),
     ("请always用中文回复我的问题", "用中文回复我的问题", "always"),
@@ -558,6 +772,17 @@ def test_a_refused_rule_is_kept_as_a_note_that_says_why(memory):
     lg.n = 100
     talk(memory, lg, "s2", "Run the tests in parallel but not every time.", rule("Run the tests in parallel", "every time"))
     assert memory.explain(list(memory.world().records)[1])["reason"] == "not confirmed: the user's sentence negates the standing phrase"
+
+
+def test_doctor_counts_the_users_words_that_confirm_nothing(memory):
+    text, quote, marker = INVERTED[0]
+    lg = Ledger()
+    talk(memory, lg, "s1", f"From now on, {Q_CUT}.", rule(Q_CUT))
+    assert not any("confirm no rule" in line for line in doctor.report(memory))
+    talk(memory, lg, "s2", text, rule(quote, marker))
+    rid = list(memory.world().records)[1]
+    (line,) = [line for line in doctor.report(memory) if "confirm no rule" in line]
+    assert line == f"quotes of the user's words that confirm no rule: 1, the latest {rid}; `rka-memory explain <id>` says why"
 
 
 def test_the_miner_is_not_told_that_the_user_stated_a_refused_rule(memory):

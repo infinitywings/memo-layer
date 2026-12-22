@@ -47,6 +47,7 @@ from rka_memory.domain import (
     clock_now,
     collapse,
     new_id,
+    same_words,
     testimony,
 )
 from rka_memory.kernel.labels import label as label_records
@@ -531,6 +532,9 @@ class _Planner:
             return None
         if by_user:
             ok, why = old in self.rule_records, "replaces a record that was not listed as a rule"
+            if ok and self._said_since(self.world.records[old], max(self.world.position[e] for e in c.evidence)):
+                # A session mined late: its rule is the older of the two.
+                ok, why = False, "the user stated or confirmed that rule after this message"
         else:
             rec = self.world.records.get(old)
             ok = old in self.listed and rec is not None and rec.spec.kind is c.kind is RecordKind.PROCEDURE
@@ -598,10 +602,12 @@ class _Planner:
         statement: dict[str, str] | None = None,
         by_user: bool = False,
         known: RecordState | None = None,
+        restates: str | None = None,
     ) -> str | None:
         """Plan one candidate; return the record it became or merged into. A
         user's rule (`by_user`) merges into `known` or into nothing: likeness
-        never decides what the user said."""
+        never decides what the user said. `restates` names the rule a new
+        record says in other words, so that a reject of one can name the other."""
         c = self.resolve_stated(c)
         claim = c.claimed_by if self.cfg.miner_file_claims else None
         if claim is not None:
@@ -665,7 +671,8 @@ class _Planner:
             cites=c.cites,
             claimed_by=claim,
         )
-        self.emit(Kind.RECORD_PROPOSED, {**spec.to_json(), "mined_from_session": self.session_id})
+        proposal = {**spec.to_json(), "mined_from_session": self.session_id}
+        self.emit(Kind.RECORD_PROPOSED, {**proposal, "restates": restates} if restates else proposal)
         rec = self.world.records[spec.record_id]
         # A citation is checked when it is made, by the runner, and logged
         # before any label reads it (DESIGN_V2 8.2).
@@ -735,6 +742,11 @@ class _Planner:
         against += [r.links[0].event_id for r in w.records.values() if r.spec.supersedes == rec.id and dedup.in_users_words(r, w)]
         return any(e in w.events and w.events[e].actor is Actor.USER and w.position[e] > at for e in against)
 
+    def _said_since(self, rec: RecordState, at: int) -> bool:
+        """The user stated or confirmed the record after ledger position `at`."""
+        cited = (self.world.events.get(link.event_id) for link in rec.links if link.polarity is Polarity.SUPPORT)
+        return any(ev is not None and (testimony(ev) or ev.kind in (Kind.USER_CONFIRM, Kind.USER_AMEND)) and self.world.position[ev.id] > at for ev in cited)
+
     def said_before(self, found: extract.Located) -> RecordState | None:
         """The record that already holds this statement, or None when the
         statement needs a record of its own.
@@ -742,27 +754,33 @@ class _Planner:
         A rule merges only into a rule of the user's of the same words that is
         in force. Merging it into one that is alike, rejected, replaced or in
         the miner's words would lose what the user said now. The exceptions
-        are statements that say nothing new: the same message read again, and
-        one the user has since ruled against, which must not come back as a
-        new record."""
+        are statements that say nothing new: the same message read again, also
+        when the quote is cut a little differently, and one the user has since
+        ruled against, which must not come back as a new record."""
         quote, event_id, w = found.rule.quote, found.message.event_id, self.world
         state = w.session(self.session_id).state
-        same = []
+        same, recut = [], []
         for rec in reversed(w.records.values()):
             if not rec.scope.covers(state) or not dedup.in_users_words(rec, w):
                 continue
             reread = any(link.event_id == event_id and link.polarity is Polarity.SUPPORT for link in rec.links)
-            if dedup.same_words(quote, rec.spec.content):
+            if same_words(quote, rec.spec.content):
                 if reread or self._ruled_since(rec, w.position[event_id]):
                     return rec
                 same.append(rec)
-            elif reread and dedup.overlap(found.message.text, quote, rec.spec.content) and self._ruled_since(rec, w.position[event_id]):
-                return rec  # the same statement, cut a little differently
-        if not same or found.refused or found.rule.replaces:
+            elif reread and dedup.overlap(found.message.text, quote, rec.spec.content):
+                if self._ruled_since(rec, w.position[event_id]):
+                    return rec
+                if dedup.adds_nothing(quote, rec.spec.content, self.cfg.gate.standing_phrases):
+                    recut.append(rec)
+        if not (same or recut) or found.refused:
             return None
         labels = label_records(w, self.cfg, clock_now())
         hidden = superseded(w, labels, self.cfg, state)
-        for rec in same:
+        for rec in recut:
+            if labels.by_id[rec.id].valid and rec.id not in hidden:
+                return rec
+        for rec in () if found.rule.replaces else same:
             lab = labels.by_id[rec.id]
             # Words that differ in case cannot confirm a record (`evidence.counted`).
             if lab.rung is not Rung.L4 and rec.id not in hidden and (lab.valid or collapse(quote) == collapse(rec.spec.content)):
@@ -779,7 +797,7 @@ class _Planner:
         if rule.restates and rule.restates not in self.rule_records:
             self.result.dropped.append(Drop(f"{label} {rule.restates}", "restates a record that was not listed"))
         elif named is not None and named.id in listed and not found.refused:
-            if known is named or not dedup.same_words(rule.quote, named.spec.content):
+            if known is named or not same_words(rule.quote, named.spec.content):
                 link = RecordLink(named.id, event_id, "the user stated this rule again")
                 self.record_link(label, link, Polarity.SUPPORT, listed, "restates a record that was not listed", statement)
             if known is named:
@@ -801,6 +819,7 @@ class _Planner:
             statement,
             by_user=True,
             known=known,
+            restates=named.id if named is not None and named.id in self.rule_records and not found.refused else None,
         )
 
     def withdraw(self, gone: extract.Withdrawn, listed: set[str]) -> None:
@@ -964,9 +983,12 @@ def _mine_window(
     """Mine the events of one prompt for `replies`, append what survives and
     gate. Returns False when these events stay unmined: the backend failed, or
     a reply could not be read and a later run asks for it again. What the
-    other reply held is kept at once, so a stated rule never waits for one."""
+    other reply held is kept at once, so a stated rule never waits for one.
+    Events an earlier run covered (`mine --force`) are never left for later."""
     world = memory.world()
     session_id = window[0].session_id
+    through = world.sessions[session_id].mined_through
+    covered = through is not None and world.position[window[-1].id] <= through
     view = view_of(world, session_id, memory.cfg, window)
     extraction: extract.Extraction | None = None
     out, unread, spent = EMPTY, [], []
@@ -998,10 +1020,13 @@ def _mine_window(
         return False
     tokens, seconds = sum(c.tokens for c in spent), sum(c.seconds for c in spent)
     before = world.sessions[session_id].unread.get(window[-1].id, (0, ()))[0]
-    gave_up = bool(unread) and before >= LATER_TRIES
+    gave_up = bool(unread) and not covered and before >= LATER_TRIES
     if unread:
+        again = f"`rka-memory mine {session_id} --force` asks again"
         result.unread = (
-            f"given up after {before + 1} runs: `rka-memory mine {session_id} --force` asks again"
+            f"mined before, so no later run asks: {again}"
+            if covered
+            else f"given up after {before + 1} runs: {again}"
             if gave_up
             else f"left for a later run, try {before + 1} of {LATER_TRIES + 1}"
         )
@@ -1022,4 +1047,4 @@ def _mine_window(
         for m in memory.gate(session_id=session_id)
         if m.kind is Kind.RUNG_CHANGE
     ]
-    return not unread or gave_up
+    return not unread or gave_up or covered

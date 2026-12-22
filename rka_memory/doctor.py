@@ -65,6 +65,7 @@ def report(memory: Memory, now: datetime | None = None) -> list[str]:
     for rec in world.records.values():
         key = rec.rung.value if rec.rung else "-"
         rungs[key] = rungs.get(key, 0) + 1
+    refused = [rid for rid, lab in memory.labels(world, now).by_id.items() if lab.reason.startswith("not confirmed: ")]
     prompts = [e.actor for e in world.events.values() if e.kind is Kind.USER_MSG]
     typed, composed = prompts.count(Actor.USER), prompts.count(Actor.APP)
     lines = [
@@ -77,6 +78,7 @@ def report(memory: Memory, now: datetime | None = None) -> list[str]:
         *([f"miner replies given up on: {len(given_up)} session(s), the latest {printable(given_up[-1])}; `rka-memory mine <id> --force` asks again"]
           if given_up else []),
         f"records by rung: {', '.join(f'{k} {v}' for k, v in sorted(rungs.items())) or 'none'}",
+        *([f"quotes of the user's words that confirm no rule: {len(refused)}, the latest {refused[-1]}; `rka-memory explain <id>` says why"] if refused else []),
         f"miner: {_miner(cfg)}",
         f"hook errors: {count}" + (f"; latest {when} in {event} ({kind or 'unknown type'})" if count else ""),
         f"guard: {'on' if cfg.hooks_guard else 'off'}",

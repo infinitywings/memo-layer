@@ -7,12 +7,14 @@ user's own words merges into the record of the same words alone
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 
-from rka_memory.domain import Polarity, RecordKind, State, collapse, negated, testimony
+from rka_memory.domain import Polarity, RecordKind, State, collapse, negated, standing_phrase, testimony
 from rka_memory.kernel import trials
 from rka_memory.world import RecordState, World
 
 _TOKEN = re.compile(r"[a-z0-9]+")
+_WORD = re.compile(r"\w+")
 
 
 def tokens(text: str) -> frozenset[str]:
@@ -53,16 +55,22 @@ def find_duplicate(
     return best[2] if best else None
 
 
-def same_words(a: str, b: str) -> bool:
-    """The same text, but for white space and case."""
-    return collapse(a).casefold() == collapse(b).casefold()
-
-
 def overlap(text: str, a: str, b: str) -> bool:
     """`a` and `b` were cut from `text` where they share words."""
     whole = collapse(text)
     i, j = whole.find(collapse(a)), whole.find(collapse(b))
     return i >= 0 and j >= 0 and i < j + len(collapse(b)) and j < i + len(collapse(a))
+
+
+def adds_nothing(new: str, old: str, phrases: Sequence[str]) -> bool:
+    """`new` holds no word of a rule that `old` lacks, standing phrases such as
+    "from now on" aside. A cut that holds a "never" the other left out does."""
+    def bare(text: str) -> str:
+        for p in phrases:
+            text = text if negated(p) else standing_phrase(p).sub(" ", text)
+        return " ".join(_WORD.findall(text.casefold()))
+
+    return negated(new) == negated(old) and f" {bare(new)} " in f" {bare(old)} "
 
 
 def in_users_words(rec: RecordState, world: World) -> bool:
