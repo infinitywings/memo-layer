@@ -2,7 +2,7 @@
 
 **A memory layer for coding agents. A lesson is kept only when you, or a check you own such as your tests, support it. The agent cannot approve its own.**
 
-![Release: 0.1.1, trial](https://img.shields.io/badge/release-0.1.1_trial-257de0)
+![Release: 0.2.0, trial](https://img.shields.io/badge/release-0.2.0_trial-257de0)
 ![Python 3.12 or later](https://img.shields.io/badge/python-3.12+-257de0)
 ![License: MIT](https://img.shields.io/badge/license-MIT-257de0)
 
@@ -48,14 +48,14 @@ rka-memory is a plugin for Claude Code, with support for some other agents. It l
    - your own check fails the same way in two sessions
    - a randomized trial shows that sessions do better with it, scored by your check
 
-The first two need no setup. The last two need [your tests set up as the check](docs/MANUAL.md#use-your-own-tests-as-the-check), which takes work today.
+The first two need no setup. The last two need [your tests set up as the check](docs/MANUAL.md#use-your-own-tests-as-the-check), which takes a Python interpreter, a sandbox and two settings.
 
 You can take any lesson out with `rkm reject <id> <reason>`.
 
 <details>
 <summary>Two things the agent sees that are not validated lessons</summary>
 
-- **A lesson on trial.** About half of the sessions see it, with its source. If it rests on what your check printed, the source shown is your check, and nothing says that the lesson itself is unconfirmed. A lesson that makes no difference has at most a 5% chance of ever passing its trial, so with many lessons on trial a few will pass by luck. Trials are slow: a large effect usually needs up to about 20 sessions, and a smaller one far more.
+- **A lesson on trial.** About half of the sessions see it, with its source. If it rests on what your check printed, the source shows that output and says that the lesson itself is not confirmed by you. A lesson that makes no difference has at most a 5% chance of ever passing its trial, so with many lessons on trial a few will pass by luck. Trials are slow: a large effect usually needs up to about 20 sessions, and a smaller one far more.
 - **A test report.** After the tests you marked as your check fail, the next session is told which ones failed. It describes the last run and is not itself kept as a rule.
 
 Both need your tests set up as the check.
@@ -156,7 +156,7 @@ L2   r_001a29a6fe24f649e1871  preference  always write a one-line docstring for 
 
 Type an `rkm` command as the whole prompt. It is recorded as yours and never reaches the model. To use the short name `rka-memory` in a terminal, run this once: `uv tool install ~/.local/share/rka-memory/memo-layer`.
 
-Your own tests as the check, the test report and trials are **off after this install**. rka-memory runs your tests on code the agent wrote, so you have to supply a sandbox, and no ready-made one ships for your own machine yet. [The manual](docs/MANUAL.md#use-your-own-tests-as-the-check) has the details.
+Your own tests as the check, the test report and trials are **off after this install**. rka-memory runs your tests on code the agent wrote, so it needs a sandbox. One comes with the package, bubblewrap on Linux and `sandbox-exec` on macOS (not yet run on a Mac), and is off until you set `confine: auto`. [The manual](docs/MANUAL.md#use-your-own-tests-as-the-check) has the details.
 
 ### Supported agents
 

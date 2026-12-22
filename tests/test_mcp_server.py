@@ -18,6 +18,7 @@ def gated(memory):
     ok1 = lg.test("s1", True)
     lg.propose("s1", "r_val", scope=Scope(project=FieldConstraint(frozenset({"/p/app"}))), content="Use uv run pytest")
     lg.link("r_val", ok1)
+    lg.confirm("s1", "r_val")
     lg.start("s2", **UV)
     lg.link("r_val", lg.exit("s2", 0))
     ok3 = lg.test("s2", True)
@@ -29,8 +30,9 @@ def gated(memory):
     return memory
 
 
-def ledger_kinds(memory):
-    return [e.kind for e in memory.ledger.read()]
+def verdicts(memory, record_id):
+    typed = (Kind.USER_CONFIRM, Kind.USER_REJECT)
+    return [e.kind for e in memory.ledger.read() if e.kind in typed and e.payload["record_id"] == record_id]
 
 
 def test_memory_confirm_logs_a_model_judgment_and_never_a_user_confirm(gated):
@@ -49,7 +51,7 @@ def test_memory_confirm_logs_a_model_judgment_and_never_a_user_confirm(gated):
         "judge": "model",
     }
     assert "`rkm confirm r_hint`" in out["message"]
-    assert Kind.USER_CONFIRM not in ledger_kinds(gated)
+    assert verdicts(gated, "r_hint") == []
     assert gated.world().records["r_hint"].rung == before
 
 
@@ -58,7 +60,7 @@ def test_memory_reject_asks_the_user_and_leaves_the_record_valid(gated):
     gated.gate()
 
     assert "`rkm reject r_val wrong runner`" in out["message"]
-    assert Kind.USER_REJECT not in ledger_kinds(gated)
+    assert verdicts(gated, "r_val") == [Kind.USER_CONFIRM]
     assert gated.world().records["r_val"].rung.value == "L2"
     assert server.request_verdict(gated, "r_nope", "confirm") == {"error": "unknown record r_nope"}
 
@@ -68,7 +70,7 @@ def test_memory_packet_delivers_valid_records_and_logs_the_delivery(gated):
 
     assert [r["record_id"] for r in out["core"]] == ["r_val"]
     assert (out["arm"], out["omitted"]) == ("gated", [])
-    assert "Use uv run pytest" in out["text"]
+    assert '- [r_val] Note: "Use uv run pytest" (Source: the user confirmed it.)' in out["text"]
     delivery = gated.world().deliveries[-1]
     assert (delivery.event.session_id, delivery.channel, delivery.record_ids) == ("s9", "mcp", ("r_val",))
 
@@ -89,7 +91,8 @@ def test_no_tool_delivers_records_that_are_not_yet_validated(gated):
 
 
 def test_memory_explain_and_state(gated):
-    assert server.explain(gated, "r_val")["rung"] == "L2"
+    explained = server.explain(gated, "r_val")
+    assert (explained["rung"], explained["reason"]) == ("L2", "user confirmed")
     assert server.explain(gated, "r_nope") == {"error": "unknown record r_nope"}
     report = server.state_report(gated, "s1", detect=lambda m: State(project="/p/here"))
     assert report == {

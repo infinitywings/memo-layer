@@ -1,6 +1,6 @@
 [project]
 name = "rka-memory"
-version = "0.1.1"
+version = "0.2.0"
 description = "Validity-gated memory layer for Claude Code agents on top of RKA Core"
 readme = "README.md"
 license = "MIT"
@@ -29,3 +29,5 @@ packages = ["rka_memory"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "--strict-markers"
+markers = ["threshold: runs under gate.validation: threshold (DESIGN_V2), not the default that users get"]

@@ -6,7 +6,6 @@ import sys
 import pytest
 import yaml
 
-from conftest import V2
 from ledger_builder import Ledger
 from rka_memory import config as config_mod
 from rka_memory.domain import Actor, FieldConstraint, Kind, Scope
@@ -44,11 +43,11 @@ def proj(tmp_path):
 
 
 @pytest.fixture
-def user_config(tmp_path):
+def user_config(tmp_path, validation):
     """The config file hooks read through Memory.open(); see the memory fixture."""
 
     def write(**raw):
-        (tmp_path / "none.yaml").write_text(yaml.safe_dump(config_mod.merge(V2, raw)))
+        (tmp_path / "none.yaml").write_text(yaml.safe_dump(config_mod.merge(validation, raw)))
 
     return write
 
@@ -299,17 +298,19 @@ def test_first_prompt_delivers_the_records_its_task_class_unlocks(memory, proj, 
             lg.propose("g1", "r_dbg", content="Reproduce with a failing test before fixing", scope=debugging_only)
         lg.link("r_any", ok)
         lg.link("r_dbg", ok)
+    lg.confirm("g2", "r_any")
+    lg.confirm("g2", "r_dbg")
     memory.append(*lg.events)
     memory.gate()
 
     s = base("s", proj, tmp_path)
     started = fire(capsys, "SessionStart", {**s, "source": "startup"})
-    assert "- [r_any] Run uv run pytest -x first" in started["hookSpecificOutput"]["additionalContext"]
+    assert '- [r_any] Note: "Run uv run pytest -x first"' in started["hookSpecificOutput"]["additionalContext"]
     assert "r_dbg" not in started["hookSpecificOutput"]["additionalContext"]
 
     prompted = fire(capsys, "UserPromptSubmit", {**s, "prompt_id": "p1", "prompt": "fix the crash in the parser"})
     assert prompted["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit"
-    assert "- [r_dbg] Reproduce with a failing test before fixing" in prompted["hookSpecificOutput"]["additionalContext"]
+    assert '- [r_dbg] Note: "Reproduce with a failing test before fixing"' in prompted["hookSpecificOutput"]["additionalContext"]
     assert "r_any" not in prompted["hookSpecificOutput"]["additionalContext"]
 
     assert fire(capsys, "UserPromptSubmit", {**s, "prompt_id": "p2", "prompt": "now fix the next crash"}) is None

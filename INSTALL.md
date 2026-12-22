@@ -1,4 +1,4 @@
-# Installing rka-memory 0.1.1 (trial)
+# Installing rka-memory 0.2.0 (trial)
 
 This file is written for a coding agent to follow on the user's behalf in
 Claude Code, Codex or Antigravity. Run each step in order, run every
@@ -198,7 +198,7 @@ check that `rka-memory` shows as running.
 "$SRC/bin/rka-memory" doctor
 ```
 
-Check: it exits 0 and prints `rka-memory 0.1.1` on its first line, then
+Check: it exits 0 and prints `rka-memory 0.2.0` on its first line, then
 counts and times only (an agent never needs record text to check the
 install). On a fresh install it shows `events: 0` and `records by rung:
 none`. Do not run `rka-memory status` for the user: it prints records the
@@ -250,7 +250,9 @@ the background when a session ends.
   docs/MANUAL.md) adds an OS-level sandbox rule against writing in Claude
   Code. The agent can still read the log there.
 
-## Upgrade from 0.1.0
+## Upgrade
+
+These steps are the same from 0.1.0 and 0.1.1.
 
 Run Step 2 again (it updates the clone in `$SRC`), then for each installed
 agent:
@@ -268,10 +270,16 @@ CX=$(ls -d "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/memo-layer/rka-memory/*/ 
 codex mcp add rka-memory -- "${CX}bin/rka-memory" mcp
 ```
 
-Then the Codex `codex_dir` setting in 3b, and for Antigravity, steps 1 and 2 of
-3c (an entry made before this release lacks `--project-from-agent`).
-Tell the user to start new sessions, and in Codex to trust the hooks again
-in `/hooks` (Codex skips hooks that changed until they are re-trusted).
+Then, for Antigravity, steps 1 and 2 of 3c (an entry made before this release
+lacks `--project-from-agent`). For Codex, ask the user to add the `codex_dir`
+setting of 3b if it is missing. Tell the user to start new sessions, and in
+Codex to trust the hooks again in `/hooks` (Codex skips hooks that changed
+until they are re-trusted).
+
+Then read "Upgrading: what you must do" at the top of
+[CHANGELOG.md](CHANGELOG.md) and tell the user which points apply to them. The
+user makes every change to `~/.rka-memory/config.yaml`: once rka-memory is
+installed, a hook denies your tools that directory.
 
 ## Uninstall
 

@@ -92,7 +92,7 @@ def test_an_error_in_a_tool_result_grounds_a_lesson_that_the_action_fails_but_a_
     assert [d.reason for d in result.dropped] == ["test_result cannot carry support"]
 
 
-def test_week2_grounded_candidates_reach_l1_model_cited_ones_l0d_and_duplicates_promote(memory):
+def test_week2_grounded_candidates_reach_l1_model_cited_ones_l0d_and_duplicates_add_evidence(memory):
     lg = Ledger()
     call, ok1, reply = session_one(memory, lg)
     first = mine_session(memory, "s1", backend=FakeBackend(reply))
@@ -110,7 +110,7 @@ def test_week2_grounded_candidates_reach_l1_model_cited_ones_l0d_and_duplicates_
     assert world.records[ungrounded].rung.value == "L0D"
     assert world.records[grounded].scope.describe() == "project=/p/app, toolchain=uv"
     assert first.moves == [
-        {"record_id": grounded, "from": None, "to": "L1", "reason": "independent grounding below threshold"},
+        {"record_id": grounded, "from": None, "to": "L1", "reason": "hypothesis: model-made support only"},
         {"record_id": ungrounded, "from": None, "to": "L0D", "reason": "no counted non-model evidence"},
     ]
     events = appended(memory, first)
@@ -140,10 +140,8 @@ def test_week2_grounded_candidates_reach_l1_model_cited_ones_l0d_and_duplicates_
     assert second.merged == [{"record_id": grounded, "content": "Run tests with uv run pytest", "evidence": [ok2.id]}]
     assert second.dropped == []
     assert second.links == []
-    assert second.moves == [
-        {"record_id": grounded, "from": "L1", "to": "L2", "reason": "independent grounding in enough distinct sessions"}
-    ]
-    assert memory.world().records[grounded].rung.value == "L2"
+    assert second.moves == []
+    assert memory.world().records[grounded].rung.value == "L1"
     kinds = [e.kind for e in appended(memory, second)]
     assert kinds == [Kind.JUDGMENT, Kind.EVIDENCE_LINKED, Kind.COST]
     assert Kind.RUNG_CHANGE not in kinds + [e.kind for e in events]
@@ -544,7 +542,7 @@ def test_a_later_prompt_lists_what_an_earlier_prompt_of_the_same_run_proposed(me
 
     (proposed,) = result.proposed
     assert result.moves == [
-        {"record_id": proposed["record_id"], "from": None, "to": "L1", "reason": "independent grounding below threshold"}
+        {"record_id": proposed["record_id"], "from": None, "to": "L1", "reason": "hypothesis: model-made support only"}
     ]
     unverified = backend.prompts[1].split("Unverified claims that apply to this state (see rule 12):\n")[1]
     assert unverified.startswith(f"- {proposed['record_id']} [L1 fact, unverified] Messages here are numbered\n")
@@ -741,6 +739,7 @@ def test_codex_cli_failure_without_events_reports_the_end_of_stderr(memory, tmp_
     assert str(failure.value) == "codex CLI exited 1: WARNING: noise\nError: Unknown feature flag: hooks"
 
 
+@pytest.mark.threshold
 def test_support_link_adds_a_later_sessions_evidence_to_an_existing_record_and_promotes_it(memory, monkeypatch):
     monkeypatch.setenv("RKA_MEMORY_NOW", "2026-11-02T09:00:00+00:00")
     lg = Ledger()
@@ -965,7 +964,7 @@ def test_standing_words_confirm_a_stated_rule_and_the_users_withdrawal_demotes_i
 
     assert [(m["record_id"], m["to"], m["reason"]) for m in first.moves] == [
         (rid, "L2", "the user stated it as a standing rule"),
-        (other, "L1", "prescriptive: needs the user's affirmation or a trial"),
+        (other, "L1", "hypothesis: model-made support only"),
     ]
     assert first.dropped == [Drop("rule 1: keep the tests green standing 'always'", "no standing phrase next to the rule in its message")]
     links = [e.payload for e in appended(memory, first) if e.kind is Kind.EVIDENCE_LINKED]

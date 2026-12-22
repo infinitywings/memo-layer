@@ -128,7 +128,7 @@ def test_the_notepad_arm_delivers_no_records_where_gated_does(memory):
 
 def test_session_end_in_the_notepad_arm_runs_the_curator(memory, tmp_path, monkeypatch):
     config = tmp_path / "none.yaml"
-    config.write_text(json.dumps({"gate": {"validation": "threshold"}, "packet": {"arms": ["notepad"]}, "hooks": {"background": "off"}}))
+    config.write_text(json.dumps({"packet": {"arms": ["notepad"]}, "hooks": {"background": "off"}}))
     curator = Curator(NOTES)
     monkeypatch.setattr(notepad, "backend_for", lambda cfg: curator)
     proj = tmp_path / "proj"

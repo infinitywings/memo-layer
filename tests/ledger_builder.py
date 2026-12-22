@@ -22,15 +22,25 @@ from rka_memory.world import World, project
 T0 = datetime(2026, 11, 1, 9, 0, tzinfo=UTC)
 
 
+# What the test's validation fixture sets: empty, or threshold validation in a
+# test marked `threshold` (tests/conftest.py).
+VALIDATION: dict[str, Any] = {}
+
+
 def cfg(**overrides: Any):
-    """The default config under v2's threshold validation, which the tests
-    written for DESIGN_V2 exercise. `attested()` is the v3 default."""
-    return config_mod.load(path=config_mod.DEFAULT_PATH, overrides=config_mod.merge({"gate": {"validation": "threshold"}}, overrides))
+    """The config users get, or threshold validation (DESIGN_V2) in a test
+    marked `threshold`."""
+    return config_mod.load(path=config_mod.DEFAULT_PATH, overrides=config_mod.merge(VALIDATION, overrides))
 
 
 def attested(**overrides: Any):
-    """The default config: attested validation (DESIGN_V3)."""
+    """The config users get, also in a test marked `threshold`."""
     return config_mod.load(path=config_mod.DEFAULT_PATH, overrides=overrides)
+
+
+def threshold(**overrides: Any):
+    """v2's threshold validation, for a test that sets it beside the default."""
+    return attested(**config_mod.merge({"gate": {"validation": "threshold"}}, overrides))
 
 
 class Ledger:

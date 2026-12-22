@@ -210,9 +210,12 @@ uv sync
 uv run pytest -q
 ```
 
+A test runs under the default validation unless it carries the marker `threshold`. Sync is tested against a small fake Core (`tests/fake_core.py`), and against a real one where `~/.local/bin/rka` exists. `.github/workflows/tests.yml` runs the suite on Ubuntu and macOS with Python 3.12 and 3.14, and the packaged sandbox once on each.
+
 Checks with real processes on the host:
 
 ```bash
+uv run python scripts/confine_check.py                # does `confine: auto` confine your tests here?
 uv run python scripts/host_hardening_check.py --harden  # can an agent forge events? Leave out --harden to compare
 node --test 'plugins/dsh/test/*.test.ts'              # the dsh plugin
 ```

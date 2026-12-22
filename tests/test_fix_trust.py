@@ -10,7 +10,7 @@ from dataclasses import replace
 import pytest
 import yaml
 
-from ledger_builder import Ledger, attested, cfg
+from ledger_builder import Ledger, attested, threshold
 from rka_memory import cli
 from rka_memory.domain import Actor, Citation, Event, FieldConstraint, FileClaim, Kind, RecordKind, Scope, State
 from rka_memory.kernel import trials, views
@@ -281,7 +281,7 @@ def test_the_workloads_own_recomputation_counts_a_cut_off_session_as_the_kernel_
         world = project(lg.events)
         arms = {e.session_id: e.payload["arm"] for e in world.trials}
         at = world.position[world.sessions[before].started.id] if before else None
-        return trials.evaluate(world.records["r_x"], world, cfg()).status, workload_checks._trial_status(world, arms, at)
+        return trials.evaluate(world.records["r_x"], world, threshold()).status, workload_checks._trial_status(world, arms, at)
 
     assert both() == ("open", "open")  # its check may still be running
     lg.start("t6", **UV)
@@ -478,8 +478,8 @@ def test_a_newer_fact_the_tests_support_still_replaces_the_confirmed_one_under_t
             lg.propose("s1", "r_new", content="The database listens on port 5433", supersedes="r_old")
         lg.link("r_new", lg.test(f"s{i}", True))
         lg.end(f"s{i}")
-    assert {r.rung.value for r in labels(lg, cfg()).by_id.values()} == {"L2"}
-    assert packet(lg, cfg()).record_ids == ("r_new",)
+    assert {r.rung.value for r in labels(lg, threshold()).by_id.values()} == {"L2"}
+    assert packet(lg, threshold()).record_ids == ("r_new",)
 
 
 # 7. Text that imitates its source

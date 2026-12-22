@@ -37,6 +37,7 @@ def fixture_ledger():
     lg.gate()
     lg.start("s2", **UV)
     lg.link("r_a", lg.exit("s2", 0))
+    lg.confirm("s2", "r_a")
     lg.end("s2")
     cost(lg, "miner", "s2", 800, 2.5)
     cost(lg, "gate", "s2", 0, 0.25)
@@ -54,8 +55,9 @@ def fixture_ledger():
     lg.start("s3", **UV)
     packet(lg, "s3", "gated", "r_a")
     failed = lg.test("s3", False)
+    wrong = lg.user_msg("s3", "No, content of r_a is wrong.")
     end(lg, "s3", 1000)
-    lg.link("r_a", failed, "counter")
+    lg.link("r_a", wrong, "counter", statement={"quote": "content of r_a is wrong"})
     lg.gate()
 
     lg.start("s4", **OTHER)

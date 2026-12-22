@@ -1,12 +1,93 @@
 # Changelog
 
-## Unreleased (on `release/0.1` since 0.1.1)
+## 0.2.0 (unreleased), trial
 
-- **A status report for the first retry.** While the project's last outcome check failed on tests that are still pinned, the next session starts with the runner's sentences for them, under a header that says this is the state of the user's check and not a rule (docs/LADDER.md, docs/E8.md). `packet_status`, on by default.
-- **Records the runner proposes.** When a session shows the obvious test command running no tests and another command running them, the runner writes a record of the two commands. It waits at L1 for the user's typed confirm and no agent sees it before (docs/DESIGN_V4.md Section 4). `signals.setup_records`, on by default.
-- **Removed:** the gloss (`packet.gloss`) and `trials.centre: half`. A config that still asks for `half` is refused with a message.
-- **Pinned tests** see unittest classes that are not named `Test...` (found in E6).
-- Experiments E6 to E9 and an audit of E6's memory entries; see docs/STATUS.md.
+### Upgrading: what you must do
+
+Follow "Upgrade" in [INSTALL.md](INSTALL.md), start new sessions, and run `rka-memory doctor`. Then, only if it applies to you:
+
+- **You type your own prompts in Codex or dsh.** Set `prompts: {author: user}` in `~/.rka-memory/config.yaml`. Until you do, your rules are not learned there, and `rkm confirm` goes to the model like any other text.
+- **Codex.** Trust the changed hooks again in `/hooks`.
+- **Hardened install.** In the updated clone, run `uv tool install . --reinstall` and then the same `install-hooks` command again.
+- **Antigravity.** The MCP entry needs `"args": ["mcp", "--project-from-agent"]`. With the old entry `memory_packet` returns an error that names the switch.
+- **You set `RKA_MEMORY_DIR` but not `RKA_MEMORY_CONFIG`.** The config is now `config.yaml` in that directory. Move your file there or set `RKA_MEMORY_CONFIG`. Until then the defaults apply, and they send session text to the miner.
+- **RKA Core with a project you made by hand.** Sync refuses it now. Take `core.project_id` out of the config and run `rka-memory init`.
+- **Tests you already pinned, in a project with `.pytest.ini`, `pytest.toml` or `.pytest.toml`.** Run `rka-memory tests pin` again.
+- **Rules you stated before.** A few may fall back to L1: those whose words were cut from a sentence that negates them or asks a question, and those that rested only on 一直 or on a standing phrase inside a longer word. Look for them in `rka-memory status`. `rkm confirm <id>` settles each.
+
+### Your rules
+
+- Only a prompt that a person sent counts as yours. By default that means interactive Claude Code. What a program sends (the Agent SDK, `claude -p`, Codex) can neither state a rule nor give a verdict. `prompts.author: user` changes this, and an application can report its user's words with `Memory.said`.
+- A rule you state is never merged into a similar, opposite, rejected or model-worded record, only into your own rule in the same words. Said again in other words, it is recorded in those words.
+- If two of your validated rules disagree, both are delivered in the order you last said them, and the agent is told to follow the newer. A session mined late cannot replace a rule you stated after it.
+- When you reject one wording of a rule, the reply and `rka-memory status` name the others that stay in force.
+- Words cut from a sentence that negates them, asks a question or is taken back at once ("run the tests in parallel" from "don't always run the tests in parallel") do not become your rule. They stay as an unconfirmed note that says why.
+- Mining an old session again does not bring back a rule you have since rejected, and adds no second copy of one whose quote is cut a little differently.
+- Your prompts are logged whole up to 40,000 characters instead of 2,000. A longer one is marked as cut.
+- Rules in Chinese, Japanese or Korean need six characters instead of twelve, and the miner's duplicate detection reads these languages.
+- Standing phrases match whole words only. `house rules` is now one, and 一直 no longer is.
+- When a rule you stated is held back because the agent had its words first, the reason says so and names `rkm confirm <id>`.
+- A failed citation check no longer withdraws a record you confirmed. `explain` shows it as advice.
+- `rkm update <id> toolchain=pip <text>` makes a version that applies under pip, even when the old one was limited to uv.
+- When a session shows the obvious test command running no tests and another command running them, rka-memory records the two commands and waits for your `rkm confirm`. No agent sees it before. `signals.setup_records`, on by default.
+
+### When memory breaks
+
+- When uv fails, the plugin's hooks no longer block your prompts and tool calls. A hook stopped at its time limit takes everything it started with it.
+- The next session start tells you, at most once a day for each cause, that a hook failed, the config has a mistake, uv is missing or the miner failed. `rka-memory doctor` shows the last error of each, and when the last sync to RKA Core failed.
+- A mistake in `config.yaml` no longer turns off the recording and the guard. Until it is fixed, no notes are given and nothing is mined, and `doctor` names the key.
+- A line of the log that cannot be read is skipped and counted by `doctor`. The next event starts on its own line.
+- If the miner's reply cannot be read, it is asked for once more, then in up to three later runs. `doctor` shows the sessions that wait and those it gave up on.
+- Commands that cannot do what you asked print one line and exit non-zero: `sync`, `pull`, `init`, `replay --session`, `explain`, `confirm`, `reject` and `mine`. Without uv, `rka-memory` exits 127 instead of 0.
+- `hooks.background: off` without quotes is read as off. It used to stop every hook.
+
+### Your tests as the check
+
+- New: `rka-memory tests pin` marks tests you wrote as your check. When a session ends, your version of them runs on the work the agent left. A failure that comes back in a second session becomes a validated record. Nothing runs until `checks.isolation.python` and `checks.isolation.confine` are set.
+- New: after such a failure the next session starts with a report of which tests failed. It is the state of your check and not a rule. `packet.status`, on by default.
+- New: `checks.isolation.confine: auto`, a sandbox for your check that comes with the package: bubblewrap on Linux and sandbox-exec on macOS. It is off until you set it. The macOS version has not been run on a Mac yet.
+- The check runs in the background, so Claude Code's limit of 1.5 seconds on session-end hooks no longer cuts it off, and `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` is no longer needed. A new session in the same project waits up to 10 seconds for the result.
+- A pinned check passes only when pytest reports that every test it took from your files ran and none failed. A run that ends with 0 without showing this gives no result. A skip in a pinned file is no failure; one raised by code you did not pin leaves the check without a result. Your own `checks.outcome.command` still passes by its exit code.
+- `tests pin` refuses a path that holds no test file and keeps the pin you have, leaves out tests that an agent wrote, and says when the check cannot run and what to add. `tests status` says how the last check ended and why.
+- A cancelled or timed-out check leaves no running tests and no copy of the project. Files that cannot be read no longer stop it; they are left out and listed.
+- Comparing a project's test files after each shell command takes 0.04 s instead of over 1 s for 20,000 files.
+
+### Trials
+
+- A lesson goes on trial only where your check can run: an outcome command or tests pinned in that project, with `checks.isolation.python` and `checks.isolation.confine` set. The record's reason says what is missing.
+- Trials score only sessions your check judged. A session whose check was cut off, or ended without a result, counts against the lesson.
+- An outcome is measured from the pass rate of the trial's earlier sessions instead of from one half, so a run of lucky coins no longer promotes a lesson when nearly every session passes.
+- A repeated prompt counts against the earlier session of the same project that it repeats, not the new one.
+- A procedure that a trial promoted no longer hides one you confirmed. Both are shown until you confirm the newer.
+
+### What the agent sees and may do
+
+- What the memory system wrote is shown as `Note: "..."`, followed by its source, so its text cannot imitate the source. A lesson that rests on what your check printed says that you have not confirmed it.
+- `memory_packet` serves the project your session runs in and says which. Asked for another one, it returns an error and no lessons. Without a session id it hands out no lesson on trial.
+- `memory_explain` opens with an UNCONFIRMED notice for any record that is not validated.
+- The guard also watches Monitor, PowerShell and MCP tools. It allows a quoted path to `rka-memory doctor`, the `codex mcp` lines of INSTALL.md, `grep` for the name, and git messages that mention rka-memory.
+- Parallel writes in one session can no longer be logged as your edits.
+- The MCP server is defined in the plugin's own manifest, so opening this repository as a project no longer tries to start it.
+
+### Sync and files
+
+- Sync writes only into an RKA Core project that `rka-memory init` made. A wrong `core.project_id` is refused and nothing is written.
+- `rka-memory init --project-id <id>` connects a config to a project rka-memory made earlier, for example on a second machine. `init` keeps the comments in your config, and running it again does not point the config at a new project.
+- Removing lines from the log by hand no longer stops sync. The first sync after this upgrade compares the log with what Core holds and sends what is missing. Pull such a project with this version, not with 0.1.1.
+- The log directory is readable by you only, and an existing one is tightened.
+- Of a `.env` file, or one that git ignores, the log keeps hashes of words and word pairs and not the text. After a large file of that kind changes, a stated rule made of common phrases can need `rkm confirm`. In a project that is your home directory it keeps no file a command changed, and a rule you state there needs `rkm confirm`.
+- A rejected record's skill file goes at once. If it cannot be removed, the reply says so.
+- Skill export deletes only what it wrote. Copies you made, files you added, links, and skills of another log are left alone. If you edited an exported `SKILL.md`, your text is kept beside it as `SKILL.edited-<...>.md`; to change what a skill says, use `rkm correct`.
+- The `claude` and `codex` miners receive proxy and certificate variables, and the `claude` miner the AWS or Google login when Claude Code is set to use Bedrock or Vertex.
+- `rka-memory --version` exists. `rka-memory rkm ...` accepts text with words that start with a dash.
+
+### Speed
+
+- (to fill)
+
+### Experiments
+
+- E4 to E9, and an audit of what the models wrote into memory in E6. See [docs/STATUS.md](docs/STATUS.md).
 
 ## 0.1.1 (2026-11-24), trial
 

@@ -9,7 +9,9 @@ core:
   sync_on_session_end: true
 
 gate:
-  k: 2.0                      # weighted grounding needed for L1 -> L2
+  # k, min_sessions and weak_only_min_sessions say when an L1 record may go on trial. They validate nothing by
+  # themselves, except a fact under `validation: threshold`.
+  k: 2.0                      # weighted grounding needed
   min_sessions: 2             # distinct sessions among that grounding
   weak_only_min_sessions: 3   # ...when no event of weight >= 1 is among it
   skill_min_sessions: 2       # later sessions that followed a procedure for L2 -> L3
@@ -38,9 +40,8 @@ weights:                      # grounding weight per event kind (absent kinds ne
 
 packet:
   budget_tokens: 1200
-  # Under a validated record of a pinned test's failure, also show one note the miner wrote about that
-  # failure, labelled as the memory system's reading. It is the agent's own text reaching the agent
-  # outside a trial, so it is off unless you turn it on (docs/E5.md).
+  # While the project's last check failed on tests you pinned, start each session with which ones failed.
+  # It is a report of that check and no record (docs/E8.md).
   status: true
   arms: [gated]               # rotated by calendar day; experiments use [gated, none], and `ungated` is the L1-everything baseline
 

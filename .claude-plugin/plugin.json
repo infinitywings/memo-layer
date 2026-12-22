@@ -1,7 +1,7 @@
 {
   "name": "rka-memory",
-  "version": "0.1.1",
-  "description": "Validity-gated memory for coding agents: lessons reach the agent only after evidence it did not write (tests, exit codes, your own words) supports them.",
+  "version": "0.2.0",
+  "description": "Validity-gated memory for coding agents: a lesson is trusted only after you state or confirm it, your own check reports it in two sessions, or it passes a randomized trial scored by that check.",
   "author": {
     "name": "infinitywings"
   },

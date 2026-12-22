@@ -4,9 +4,9 @@ from pathlib import Path
 import pytest
 import yaml
 
-V2 = {"gate": {"validation": "threshold"}}
-
 sys.path.insert(0, str(Path(__file__).parent))
+
+import ledger_builder
 
 
 @pytest.fixture(autouse=True)
@@ -16,16 +16,26 @@ def typed_prompts(monkeypatch):
     monkeypatch.setenv("CLAUDE_CODE_ENTRYPOINT", "cli")
 
 
+@pytest.fixture(autouse=True)
+def validation(request, monkeypatch) -> dict:
+    """The part of the config that says how records are validated: nothing, so
+    a test runs under the rules users get, unless it is marked `threshold`.
+    `cfg()`, `memory` and `user_config` all read it, so one test never mixes
+    the two by accident."""
+    chosen = {"gate": {"validation": "threshold"}} if request.node.get_closest_marker("threshold") else {}
+    monkeypatch.setattr(ledger_builder, "VALIDATION", chosen)
+    return chosen
+
+
 @pytest.fixture
-def memory(tmp_path, monkeypatch):
+def memory(tmp_path, monkeypatch, validation):
     """A Memory over an empty ledger in a temp dir, with skills exported to tmp."""
     from rka_memory import config as config_mod
     from rka_memory.service import Memory
 
     monkeypatch.setenv("RKA_MEMORY_DIR", str(tmp_path / "ledger"))
     monkeypatch.setenv("RKA_MEMORY_CONFIG", str(tmp_path / "none.yaml"))
-    # The tests written for DESIGN_V2 run under its threshold validation,
-    # also for every Memory.open() a hook makes; v3 tests ask for attested.
-    (tmp_path / "none.yaml").write_text(yaml.safe_dump(V2))
+    # In a file, so that every Memory.open() a hook makes reads it too.
+    (tmp_path / "none.yaml").write_text(yaml.safe_dump(validation))
     cfg = config_mod.load(overrides={"skills": {"dir": str(tmp_path / "skills")}, "miner": {"backend": "none"}})
     return Memory.open(cfg)

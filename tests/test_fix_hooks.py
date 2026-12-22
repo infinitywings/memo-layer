@@ -238,9 +238,12 @@ def test_the_launcher_passes_a_denial_and_the_exit_code_of_other_commands(launch
 
 @pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
 def test_a_hook_stopped_at_its_time_limit_ends_with_everything_it_started(launch, tmp_path, sig):
-    """An agent signals the process it started and waits for the pipe to close."""
+    """An agent signals the process it started and waits for the pipe to close.
+    A suite run in the background of a shell, or under nohup, hands down an
+    ignored signal, which no shell can trap, so the child starts without it."""
     running = launch("hook", "SessionStart", call=subprocess.Popen, uv=f"echo $$ >{tmp_path}/pid; exec sleep 20",
-                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                     preexec_fn=lambda: signal.signal(sig, signal.SIG_DFL))
     until = time.monotonic() + 10
     while not (tmp_path / "pid").exists() or not (tmp_path / "pid").read_text().strip():
         assert time.monotonic() < until

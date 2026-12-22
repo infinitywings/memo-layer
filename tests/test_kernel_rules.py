@@ -3,7 +3,8 @@
 Ported from the v1 engine's tests. Where v2 changed the semantics the test
 says so: a typed reject withdraws its record and its dependents, a
 prescriptive record rises only by the user's affirmation, and nothing narrows
-a scope.
+a scope. The tests marked `threshold` hold rules that v3's attested validation
+(tests/test_attested.py, tests/test_attested_routes.py) replaced or made moot.
 """
 
 import pytest
@@ -37,18 +38,21 @@ def two_strong_sessions(lg: Ledger, record_id: str = "r_a", scope: Scope | None 
     lg.end("s2")
 
 
+@pytest.mark.threshold
 def test_two_strong_events_in_two_sessions_promote_a_fact_to_l2():
     lg = Ledger()
     two_strong_sessions(lg)
     assert rung_reason(lg, "r_a") == ("L2", "independent grounding in enough distinct sessions")
 
 
+@pytest.mark.threshold
 def test_the_same_evidence_puts_a_constraint_into_a_trial_at_l1():
     lg = Ledger()
     two_strong_sessions(lg, kind=RecordKind.CONSTRAINT)
     assert rung_reason(lg, "r_a") == ("L1", "in trial: treated 0, withheld 0 sessions")
 
 
+@pytest.mark.threshold
 def test_strong_evidence_from_one_session_stays_l1():
     lg = Ledger()
     lg.start("s1", **UV)
@@ -77,6 +81,7 @@ def test_failing_outcome_cannot_be_cited_as_support():
     assert lab(lg, "r_a").rung.value == "L0D"
 
 
+@pytest.mark.threshold
 def test_weak_signals_count_one_third_and_need_three_sessions():
     lg = Ledger()
     lg.start("s1", **UV)
@@ -93,6 +98,7 @@ def test_weak_signals_count_one_third_and_need_three_sessions():
     assert lab(lg, "r_a").rung.value == "L2"
 
 
+@pytest.mark.threshold
 def test_one_strong_signal_lifts_the_weak_only_session_requirement():
     lg = Ledger()
     lg.start("s1", **UV)
@@ -107,6 +113,7 @@ def test_one_strong_signal_lifts_the_weak_only_session_requirement():
     assert lab(lg, "r_a").rung.value == "L2"
 
 
+@pytest.mark.threshold
 def test_evidence_outside_scope_does_not_count():
     lg = Ledger()
     scope = Scope(project=FieldConstraint(frozenset({"/p/app"})))
@@ -119,6 +126,7 @@ def test_evidence_outside_scope_does_not_count():
     assert lab(lg, "r_a").rung.value == "L1"
 
 
+@pytest.mark.threshold
 def test_a_counter_event_inside_scope_demotes_and_nothing_narrows():
     lg = Ledger()
     two_strong_sessions(lg)
@@ -147,18 +155,21 @@ def refuted_claim(lg: Ledger, counter_event) -> None:
         lg.link("r_a", lg.test(session, True))
 
 
+@pytest.mark.threshold
 def test_a_refutation_of_a_claim_the_session_never_received_counts():
     lg = Ledger()
     refuted_claim(lg, lambda lg, s: lg.user_msg(s, "there is no such registry"))
     assert lab(lg, "r_a").rung.value == "L1"
 
 
+@pytest.mark.threshold
 def test_only_what_a_session_observed_refutes_a_claim_it_never_received():
     lg = Ledger()
     refuted_claim(lg, lambda lg, s: lg.test(s, False))
     assert lab(lg, "r_a").rung.value == "L2"
 
 
+@pytest.mark.threshold
 def test_a_counter_blocks_repromotion_until_the_user_affirms():
     lg = Ledger()
     two_strong_sessions(lg)
@@ -206,6 +217,7 @@ def based(lg: Ledger) -> None:
         lg.end(s)
 
 
+@pytest.mark.threshold
 def test_withdrawing_a_dependency_withdraws_its_dependents():
     lg = Ledger()
     based(lg)
@@ -215,6 +227,7 @@ def test_withdrawing_a_dependency_withdraws_its_dependents():
     assert rung_reason(lg, "r_dep") == ("L4", "depends on a record the user withdrew")
 
 
+@pytest.mark.threshold
 def test_a_dependency_demoted_by_a_counter_takes_the_support_it_was_delivered_with():
     lg = Ledger()
     based(lg)
@@ -226,6 +239,7 @@ def test_a_dependency_demoted_by_a_counter_takes_the_support_it_was_delivered_wi
     assert rung_reason(lg, "r_dep") == ("L0D", "all support was observed where an invalid dependency was delivered")
 
 
+@pytest.mark.threshold
 def test_a_dependent_grounded_where_its_dependency_was_not_delivered_keeps_its_rung():
     lg = Ledger()
     two_strong_sessions(lg, "r_base")
@@ -267,6 +281,7 @@ def test_retirement_is_terminal_until_the_user_affirms():
     assert rung_reason(lg, "r_a") == ("L2", "user confirmed")
 
 
+@pytest.mark.threshold
 def test_a_valid_record_never_retires_and_a_demoted_one_retires_from_its_last_touch():
     lg = Ledger()
     two_strong_sessions(lg)
@@ -339,6 +354,7 @@ def test_a_confirmed_procedure_reaches_l3_then_retires_on_a_failed_acceptance_ch
     assert rung_reason(lg, "r_proc") == ("L4", "acceptance check failed after the skill was used")
 
 
+@pytest.mark.threshold
 def test_a_procedure_backed_by_outcomes_alone_stays_l1_in_a_trial():
     lg = Ledger()
     two_strong_sessions(lg, "r_proc", **PROC)
@@ -411,6 +427,7 @@ def test_gating_twice_writes_nothing_the_second_time_and_replay_agrees():
     assert {rid: r.rung for rid, r in world.records.items()} == {rid: labels.rung(rid) for rid in world.records}
 
 
+@pytest.mark.threshold
 def test_the_audit_trail_records_each_move_with_its_reason():
     lg = Ledger()
     lg.start("s1", **UV)
@@ -537,7 +554,7 @@ def test_a_standing_restatement_in_other_words_weighs_like_a_confirm_but_does_no
     stated(lg, "s2", f"Remember: {SUMMARY}.", "r_sum", quote=SUMMARY, marker="Remember")
     world = project(lg.events)
     assert [g.weight for g in counted(world.records["r_sum"], world, cfg(), Polarity.SUPPORT)] == [1.0, 1.0]
-    assert rung_reason(lg, "r_sum") == ("L1", "in trial: treated 0, withheld 0 sessions")
+    assert rung_reason(lg, "r_sum") == ("L1", "hypothesis: no outcome check is configured to test it")
 
 
 def test_a_withdrawal_in_the_users_words_demotes_wherever_the_rule_applies_until_restated():
@@ -550,7 +567,7 @@ def test_a_withdrawal_in_the_users_words_demotes_wherever_the_rule_applies_until
     lg.link("r_sum", stop, "counter", statement={"quote": "stop adding Summary lines"})
     lg.end("s2")
     got = lab(lg, "r_sum")
-    assert (got.rung.value, got.reason, got.withdrawn) == ("L1", "counter-evidence after the last affirmation", False)
+    assert (got.rung.value, got.reason, got.withdrawn) == ("L1", "the user's own words against it after the last affirmation", False)
     stated(lg, "s3", f"Actually, from now on {SUMMARY} again.", "r_sum", quote=SUMMARY, marker="from now on")
     assert rung_reason(lg, "r_sum") == ("L2", "the user stated it as a standing rule")
 
