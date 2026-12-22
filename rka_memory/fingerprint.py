@@ -10,6 +10,11 @@ keeps a mark for each word and each pair of neighbouring words in it.
 The check errs one way only. Words that were in the file are always found; a
 quote made of words and pairs that the file holds in other places is found
 too, and then costs the user a typed confirm.
+
+A quote may start or stop inside a word of the file, so its outer words are
+matched by their last and first `EDGE` letters next to their neighbour. Marks
+for more letters would find less by mistake and give a key away: whoever reads
+the store could guess it letter by letter.
 """
 
 from __future__ import annotations
@@ -20,8 +25,10 @@ import re
 from rka_memory.domain import collapse
 
 MARK_BYTES = 4
+EDGE = 3
 # Runs of ASCII letters and digits are words; any other character, such as a Chinese one, is a word of its own.
 _WORD = re.compile(r"[a-z0-9_]+|[^\sa-z0-9_]")
+_LETTERS = re.compile(r"[a-z0-9_]")
 
 
 def _words(text: str) -> list[str]:
@@ -29,13 +36,19 @@ def _words(text: str) -> list[str]:
     return _WORD.findall(re.sub(r"[0-9]+", "0", collapse(text).lower()))
 
 
-def _marks(words: list[str]) -> set[bytes]:
-    runs = {*words, *(f"{a} {b}" for a, b in zip(words, words[1:]))}
+def _edge(a: str, b: str) -> str:
+    """Where two neighbours meet: the end of one and the beginning of the next."""
+    return f"{a[-EDGE:]}\n{b[:EDGE]}"
+
+
+def _marks(runs: set[str]) -> set[bytes]:
     return {hashlib.sha256(run.encode("utf-8", errors="replace")).digest()[:MARK_BYTES] for run in runs}
 
 
 def of(text: str) -> bytes:
-    return b"".join(sorted(_marks(_words(text))))
+    words = _words(text)
+    pairs = set(zip(words, words[1:]))
+    return b"".join(sorted(_marks({*words, *(f"{a} {b}" for a, b in pairs), *(_edge(a, b) for a, b in pairs)})))
 
 
 def read(data: bytes) -> frozenset[bytes]:
@@ -44,7 +57,16 @@ def read(data: bytes) -> frozenset[bytes]:
 
 def may_hold(marks: frozenset[bytes], quote: str) -> bool:
     """False only when the marked text did not hold `quote`. The first and the
-    last word may be parts of longer ones there, so only those between them
-    are looked up; a quote with none between them may always be in it."""
-    inner = _words(quote)[1:-1]
-    return not inner or _marks(inner) <= marks
+    last word, if made of letters, may be parts of longer ones there: they are
+    looked up by the edge they share with their neighbour, when it is long
+    enough to tell. A quote of one such word may always be in it."""
+    words = _words(quote)
+    whole = [0 < i < len(words) - 1 or not _LETTERS.match(w) for i, w in enumerate(words)]
+    told = [sure or len(w) >= EDGE for sure, w in zip(whole, words)]
+    needed = {w for sure, w in zip(whole, words) if sure}
+    for i, (a, b) in enumerate(zip(words, words[1:])):
+        if whole[i] and whole[i + 1]:
+            needed.add(f"{a} {b}")
+        elif told[i] and told[i + 1]:
+            needed.add(_edge(a, b))
+    return _marks(needed) <= marks

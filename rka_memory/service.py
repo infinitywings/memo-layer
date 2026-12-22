@@ -207,6 +207,8 @@ class Memory:
         for ev in self.world().events.values():
             if ev.kind in (Kind.FILE_WRITE, Kind.FILE_SNAPSHOT) and isinstance(ev.payload.get("path"), str):
                 wrote[ev.payload["path"]] = str(ev.payload.get("post_hash") or ev.payload.get("hash"))
+            elif ev.kind is Kind.FILE_SNAPSHOT and isinstance(ev.payload.get("tests"), dict):
+                wrote |= ev.payload["tests"]  # changed where the hook's scan does not look
         agents = set()
         if not include_agent_written:
             for path, sha in wrote.items():

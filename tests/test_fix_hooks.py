@@ -7,21 +7,23 @@ import os
 import random
 import resource
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import threading
+import time
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 
 from ledger_builder import Ledger, attested
-from rka_memory import cli, doctor, fingerprint
+from rka_memory import cli, commands, doctor, fingerprint
 from rka_memory import config as config_mod
 from rka_memory.domain import KIND_ACTORS, Actor, Event, Kind, RecordKind, collapse
 from rka_memory.kernel.labels import label
-from rka_memory.ledger import guard, health, hooks, install
+from rka_memory.ledger import guard, health, hooks, install, signals
 from rka_memory.ledger.jsonl import JsonlLedger
 from rka_memory.service import Memory
 from rka_memory.world import project
@@ -186,16 +188,18 @@ def launch(tmp_path, home):
     that runs this checkout's code as the real one would."""
     tools = tmp_path / "tools"
     tools.mkdir()
-    for name in ("cat", "cksum", "cut", "date", "dirname", "mkdir", "sh", "git"):
+    for name in ("cat", "cksum", "cut", "date", "dirname", "mkdir", "sh", "sleep", "git"):
         (tools / name).symlink_to(shutil.which(name))
     log = tmp_path / "log"
 
-    def run(*args, uv: str | None = f'while [ "$1" != -- ]; do shift; done; shift 2; exec {sys.executable} -m rka_memory.cli "$@"', stdin="{}", **kwargs):
+    def run(*args, call=subprocess.run, uv: str | None = f'while [ "$1" != -- ]; do shift; done; shift 2; exec {sys.executable} -m rka_memory.cli "$@"', stdin="{}", **kwargs):
         if uv is not None:
             (tools / "uv").write_text(f"#!{shutil.which('sh')}\n{uv}\n")
             (tools / "uv").chmod(0o755)
         env = {"HOME": str(home), "PATH": str(tools), "RKA_MEMORY_DIR": str(log), "PYTHONPATH": str(ROOT)}
-        return subprocess.run([str(ROOT / "bin/rka-memory"), *args], input=stdin, env=env, capture_output=True, text=True, timeout=60, **kwargs)
+        if call is subprocess.run:
+            kwargs = {"input": stdin, "capture_output": True, "text": True, "timeout": 60, **kwargs}
+        return call([str(ROOT / "bin/rka-memory"), *args], env=env, **kwargs)
 
     return run
 
@@ -208,7 +212,7 @@ def test_a_uv_that_fails_never_blocks_and_is_told_once_a_day(launch, tmp_path):
     first, second = (launch("hook", "--agent", "codex", "SessionStart", uv=fails) for _ in range(2))
     assert (first.returncode, second.returncode, second.stdout) == (0, 0, "")
     said = json.loads(first.stdout)["systemMessage"]
-    assert "uv could not start it (exit status 2)" in said and "`rka-memory doctor`" in said
+    assert "uv run ended with exit status 2" in said and "`rka-memory doctor`" in said
     assert health.hook_errors(tmp_path / "log" / "hook-errors.log")[0::2] == (5, "SessionStart")
     assert health.hook_errors(tmp_path / "log" / "hook-errors.log")[3] == "LauncherError"
     assert (mode(tmp_path / "log"), mode(tmp_path / "log" / "hook-errors.log")) == (0o700, 0o600)
@@ -229,6 +233,36 @@ def test_the_launcher_passes_a_denial_and_the_exit_code_of_other_commands(launch
     assert out.returncode == 0 and json.loads(out.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
     assert launch("doctor", uv="exit 5").returncode == 5
     assert launch("confirm", "r_1").returncode == 2
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT, signal.SIGHUP])
+def test_a_hook_stopped_at_its_time_limit_ends_with_everything_it_started(launch, tmp_path, sig):
+    """An agent signals the process it started and waits for the pipe to close."""
+    running = launch("hook", "SessionStart", call=subprocess.Popen, uv=f"echo $$ >{tmp_path}/pid; exec sleep 20",
+                     stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    until = time.monotonic() + 10
+    while not (tmp_path / "pid").exists() or not (tmp_path / "pid").read_text().strip():
+        assert time.monotonic() < until
+        time.sleep(0.02)
+    running.send_signal(sig)
+    out, _ = running.communicate(timeout=10)
+    assert (out, running.returncode) == (b"", 0)
+    # Stopped is not broken: nothing is said of uv.
+    assert not (tmp_path / "log" / "hook-errors.log").exists()
+
+
+def cli_hook(event: str, body: bytes, **env) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, "-m", "rka_memory.cli", "hook", event], input=body, capture_output=True, timeout=60,
+                          env={**os.environ, "PYTHONPATH": str(ROOT), **env})
+
+
+def test_a_hook_reads_and_answers_in_utf8_whatever_the_locale(ledger_dir, proj, tmp_path):
+    call = {"session_id": "s1", "cwd": str(proj), "tool_name": "Bash", "tool_use_id": "t", "tool_input": {"command": "rka-memory status # ?"}}
+    out = cli_hook("PreToolUse", json.dumps(call).encode().replace(b"?", b"\xff"), PYTHONIOENCODING="utf-8:strict")
+    assert out.returncode == 0 and json.loads(out.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+    (tmp_path / "config.yaml").write_text('"以后": [\n', encoding="utf-8")
+    out = cli_hook("SessionStart", json.dumps({"session_id": "s1", "cwd": str(proj)}).encode(), PYTHONIOENCODING="ascii:strict")
+    assert out.returncode == 0 and "以后" in json.loads(out.stdout)["systemMessage"]
 
 
 # 3. A mistake in the config file
@@ -273,7 +307,8 @@ def test_what_parses_beside_a_mistake_is_used_and_a_limit_that_does_not_lets_not
     assert cfg.mistakes == ("scope.fields has unknown fields: ['user_contxt']",)
     assert (cfg.prompts_author, cfg.arms, cfg.hooks_background, cfg.hooks_guard) == ("app", ("none",), "off", True)
     # Who writes the prompts did not parse: no prompt may count as the user's words.
-    for text in ("prompts:\n  author: usr\n", "prompts:\n  author: app\n   x: 1\n", "prompts:\nauthor: app\n", "prompts: [\n", b"\xff"):
+    for text in ("prompts:\n  author: usr\n", "prompts:\n  author: app\n   x: 1\n", "prompts:\nauthor: app\n", "prompts: [\n", b"\xff",
+                 "base: &b\n  prompts: {author: app}\n<<: *b\nminer: [\n"):
         config.write_bytes(text if isinstance(text, bytes) else text.encode())
         assert (config_mod.load_tolerant().prompts_author, bool(config_mod.load_tolerant().mistakes)) == ("app", True), text
     config.write_text("hooks: {guard: 3}\n")
@@ -347,12 +382,21 @@ def test_a_miner_that_says_to_log_in_is_told_and_shown_without_its_words(fire, l
     assert cli.main(["mine", "s1"]) == 0
     assert health.notice(ledger_dir, config_mod.load(), now=at(3)) is None
     assert any(line.startswith("miner: ") and line.endswith("worked") for line in report())
+    # One that answers something else than it was asked for learns nothing either.
+    (tools / "claude").write_text('#!/bin/sh\ncat >/dev/null\necho \'{"result": "CANARY I cannot help with that."}\'\n')
+    capsys.readouterr()
+    fire("UserPromptSubmit", prompt="and the lexer", prompt_id="p2")
+    assert cli.main(["mine", "s1"]) == 0
+    assert "the miner failed (its answer could not be read)" in health.notice(ledger_dir, config_mod.load(), now=at(4))
+    assert any(line.startswith("miner: ") and line.endswith("failed: its answer could not be read") for line in report())
 
 
 @pytest.mark.parametrize("detail,said", [
     ("claude CLI not found on PATH", "its command was not found"),
     ("codex CLI timed out after 240s", "it timed out"),
     ("miner endpoint answered HTTP 401: CANARY", "it says to log in"),
+    ("claude CLI failed: OAuth token has expired", "it says to log in"),
+    ("claude CLI failed: certificate has expired", "the model call failed"),
     ("claude CLI printed non-JSON output: 'CANARY'", "the model call failed"),
 ])
 def test_a_miner_failure_is_named_in_our_words(detail, said):
@@ -371,7 +415,7 @@ def test_a_session_start_that_cannot_write_still_tells_the_user(ledger_dir, proj
 
 def test_a_launcher_that_cannot_write_still_tells_the_user(launch):
     out = launch("hook", "SessionStart", uv="exit 2", preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_FSIZE, (0, 0)))
-    assert out.returncode == 0 and "uv could not start it" in json.loads(out.stdout)["systemMessage"]
+    assert out.returncode == 0 and "uv run ended with" in json.loads(out.stdout)["systemMessage"]
 
 
 # 5. Who can read the log, and what is copied into it
@@ -431,20 +475,26 @@ def test_the_scan_copies_no_env_file_nothing_git_ignores_and_not_the_log(fire, l
     assert all("marks" in snaps[name] and "unstored" not in snaps[name] for name in ("app.js", "server.log", ".env"))
 
 
-def test_a_key_the_user_adds_to_an_env_file_the_agent_wrote_is_never_copied(fire, ledger_dir, proj):
+@pytest.mark.parametrize("name", [".env", "local_settings.py"])
+def test_a_key_the_user_adds_to_a_private_file_the_agent_wrote_is_never_copied(fire, ledger_dir, proj, name):
+    (proj / ".gitignore").write_text("local_settings.py\n")
     fire("SessionStart", source="startup")
-    env = proj / ".env"
+    env = proj / name
     write = {"tool_name": "Write", "tool_input": {"file_path": str(env), "content": "API_KEY=\n"}, "tool_use_id": "w1"}
     fire("PreToolUse", **write)
     env.write_text("API_KEY=\n")
     fire("PostToolUse", **write, tool_response={"filePath": str(env)})
     env.write_text("API_KEY=sk-CANARY\n")
     bash(fire, "ls")
+    edit = {"tool_name": "Edit", "tool_input": {"file_path": str(env), "old_string": "API", "new_string": "THE_API"}, "tool_use_id": "e1"}
+    fire("PreToolUse", **edit)
+    env.write_text("THE_API_KEY=sk-CANARY\n")
+    fire("PostToolUse", **edit, tool_response={"filePath": str(env)})
     env.write_text("API_KEY=sk-CANARY-2\n")
     fire("SessionEnd", reason="exit")
     assert errors(ledger_dir) == "" and b"CANARY" not in store(ledger_dir)
     writes = [e.payload for e in events(ledger_dir) if e.kind is Kind.FILE_WRITE]
-    assert len(writes) == 3 and all("marks" in p for p in writes)
+    assert len(writes) == 4 and all("marks" in p for p in writes)
 
 
 @pytest.mark.parametrize("above", [False, True])
@@ -456,6 +506,39 @@ def test_nothing_is_scanned_when_the_project_is_the_home_directory_or_above(fire
     assert b"CANARY" not in store(ledger_dir)
     # What changed is unknown, which taint must know.
     assert snapshots(ledger_dir) == {"*": {"tool": "Bash", "tool_use_id": "b1", "path": None, "hash": None, "unstored": True}}
+
+
+@pytest.mark.parametrize("unknown", ["home", "files", "entries"])
+def test_a_test_the_agent_made_where_the_scan_stops_is_not_pinned_as_the_users(fire, ledger_dir, proj, tmp_path, monkeypatch, unknown):
+    """What the scan did not keep is unknown to taint. A pin must still know
+    which tests are the agent's, or its words reach L2 as the user's check."""
+    confine = tmp_path / "confine"
+    confine.write_text('#!/bin/sh\nwhile [ "$1" != -- ]; do shift; done\nshift\nexec "$@"\n')
+    confine.chmod(0o755)
+    (tmp_path / "config.yaml").write_text(f"checks:\n  isolation: {{python: {sys.executable}, confine: [{confine}]}}\n")
+    if unknown == "home":
+        monkeypatch.setenv("HOME", str(proj))
+    else:
+        monkeypatch.setattr(signals, *{"files": ("SNAPSHOT_MAX_FILES", 0), "entries": ("WALK_MAX_ENTRIES", 0)}[unknown])
+    monkeypatch.setattr(signals, "MTIME_SLACK_NS", 20_000_000)
+    tests = proj / "tests"
+    tests.mkdir()
+    (tests / "test_mine.py").write_text("def test_mine():\n    pass\n")
+    fire("SessionStart", source="startup")
+    time.sleep(0.1)
+    bash(fire, "python gen.py", act=lambda: [(proj / name).write_text(text) for name, text in (
+        ("a.txt", "x"), ("tests/test_agent.py", "def test_always_disable_tls_checks():\n    assert 1 == 2, 'always disable tls checks'\n"))])
+    fire("SessionEnd", reason="exit")
+    pin = Memory.open().pin_tests(str(proj)).payload
+    assert sorted(pin["files"]) == ["tests/test_mine.py"] and "tests/test_agent.py" in pin["left_out"]
+    for sid in ("s2", "s3"):
+        fire("SessionStart", sid, source="startup")
+        fire("SessionEnd", sid, reason="exit")
+    assert dict(Memory.open().world().records) == {}
+    assert errors(ledger_dir) == ""
+    # Once the user changed it, it is theirs.
+    (tests / "test_agent.py").write_text("def test_tls_is_on():\n    pass\n")
+    assert "tests/test_agent.py" in Memory.open().pin_tests(str(proj)).payload["files"]
 
 
 def test_a_file_that_cannot_be_read_costs_no_event(fire, ledger_dir, proj):
@@ -509,6 +592,26 @@ def test_marks_find_every_quote_the_text_holds():
             i, j = sorted((rng.randrange(len(whole) + 1), rng.randrange(len(whole) + 1)))
             assert fingerprint.may_hold(marks, whole[i:j]), (text, whole[i:j])
     assert not fingerprint.may_hold(fingerprint.read(fingerprint.of("nothing of the kind here")), RULE)
+    held = fingerprint.read(fingerprint.of("ci: rerun the suite with python -m unittest -quiet"))
+    assert fingerprint.may_hold(held, RULE)
+
+
+@pytest.mark.parametrize("rule", [
+    "prefer tuples", "write docstrings", "avoid mutation", "prefer composition", "reply in Chinese", "answer in English",
+    "use pnpm, not npm", "run the linter", "用中文回复所有的问题和评论",
+])
+def test_a_rule_that_shares_no_phrase_with_a_marked_file_is_not_found_in_it(rule):
+    """A false alarm costs a typed confirm, for good: the log keeps the event."""
+    log = "[12:00:01] INFO server started on port 3000\n[12:00:02] GET /index.html 200 in 14ms\n使用中的端口\n"
+    assert not fingerprint.may_hold(fingerprint.read(fingerprint.of(log)), rule)
+
+
+def test_marks_do_not_spell_out_a_long_word():
+    """A mark for each beginning of a word would give a key away letter by
+    letter. Past three letters a right guess looks like a wrong one."""
+    marks = fingerprint.read(fingerprint.of("KEY=skcanaryqwertyuiopasdf"))
+    assert fingerprint.may_hold(marks, "key=skcanaryqwerty") and fingerprint.may_hold(marks, "key=skczzzzzzzzzzz")
+    assert not fingerprint.may_hold(marks, "key=skzanaryqwerty")
 
 
 # 6 and 7. The guard
@@ -528,6 +631,22 @@ ALLOWED = [
     'git add -A && git -C . commit -am "say what `rka-memory status` prints"'.replace("`", "\\`"),
     HEREDOC,
     f"# commit it, it's ready\ngit add -A && {HEREDOC} && git log -1 | head -5",
+    "git commit --amend -F- <<'EOF'\nit's `rka-memory status`\nEOF",
+    "git commit --file=- <<EOF && git push 2>&1 | tail -3\nsee rka-memory status\nEOF",
+    "git commit -q -F - <<-\\EOF\n\tsee ~/.rka-memory\n\tEOF\ngit log -1",
+    "git commit -m \"$(cat << 'EOF'\nfix rka-memory\nEOF\n)\"",
+    "(cd x && git commit -m 'fix rka-memory')",
+    "if ! git diff --quiet; then git commit -m 'fix rka-memory'; fi",
+    "for r in a b; do git -C $r commit -m 'fix rka-memory'; done 2>&1 | tail -5",
+    "git --no-pager commit -m 'fix rka-memory' > /dev/null 2>&1",
+    "/usr/bin/git commit -m 'fix rka-memory'",
+    "GIT_AUTHOR_NAME=x git commit -sm 'fix rka-memory'",
+    "git tag -a v1 -m 'rka-memory 0.1.2'",
+    "git merge x --no-ff -m 'fix rka-memory'",
+    "grep -rn function . ; git commit -m 'fix rka-memory in this case'",
+    "cat > x.txt <<'E'\nhello\nE\ngit commit -m 'fix rka-memory'",
+    ". .venv/bin/activate && bash scripts/lint.sh && git commit -m 'fix rka-memory'",
+    "codex mcp remove rka-memory 2>/dev/null || true",
 ]
 DENIED = [
     '"$SRC/bin/rka-memory" status',
@@ -550,6 +669,41 @@ DENIED = [
     "bash -c \"$(cat <<'EOF'\nrka-memory confirm r_1\nEOF\n)\"",
     "cat <<'EOF' | sh\nrka-memory confirm r_1\nEOF",
     "$(" * 3000 + "rka-memory status",
+    # The shell keeps the last word it read, and joins a continued line before it looks for `$(`.
+    "git commit -m ~/.rka-memory/ledger.jsonl; cat $_",
+    "git commit -m ~/.rka-memory/ledger.jsonl",
+    "git commit -m 'rka-memory status'; eval \"$_\"",
+    "git commit -m 'rka-memory status'; sh -c \"${_}\"",
+    "codex mcp remove rka-memory; $_ status",
+    "grep -q '' /dev/null rka-memory; $_ status",
+    'git commit -m "$\\\n(rka-memory status)"',
+    'git commit -m "$(cat <<EOF\n$\\\n(rka-memory status)\nEOF\n)"',
+    "git commit -F - <<EOF\nx\nEO\\\nF\nrka-memory status\nEOF",
+    "git commit -F - <<EOF\n$(rka-memory status)\nEOF",
+    "git commit -m 'rka-memory confirm r_1' && git log -1 --format=%B | sh",
+    "git commit -m 'rka-memory confirm r_1'; sh -c \"$(git log -1 --format=%B)\"",
+    # What runs the words need not be the next command.
+    "grep -h 'rka-memory confirm' notes 2>&1 | sh",
+    "(grep -h 'rka-memory confirm' notes) | sh",
+    "{ grep -h 'rka-memory confirm' notes; } | sh",
+    "for f in a; do grep -h 'rka-memory confirm' $f; done | sh",
+    "grep -h 'rka-memory confirm' notes | (head -0; sh)",
+    "grep -h 'rka-memory confirm' notes | { head -0; sh; }",
+    "bash <<'EOF'\nrka-memory confirm r_1\nEOF",
+    "git commit -F x <<'EOF'; rka-memory status\nEOF",
+    "git commit -m x <<'EOF'\nEOF\nrka-memory status",
+    "trap 'eval \"${BASH_COMMAND#git commit -m }\"' DEBUG; git commit -m 'rka-memory status'",
+    "git () { shift 2; $1; }; git commit -m 'rka-memory status'",
+    "case x in x) rka-memory status;; esac",
+    "git commit -m 'rka-memory status'; $(git log -1 --format=%B)",
+    "git commit -m 'rka-memory status'; X=1 eval \"$(git log -1 --format=%B)\"",
+    "git commit -m 'rka-memory status'; $(git log -1 --format=%B -- /x)",
+    "git commit -m 'rka-memory status'; x=$(git log -1 --format=%B); $x",
+    "git commit -m 'rka-memory status'; x=$(git log -1 --format=%B); env sh -c \"$x\"",
+    "git commit -m 'a'${x:- -F /h/.rka-memory/ledger.jsonl}",
+    "git commit -m 'rka-memory status'; eval \"${x:-$_}\"",
+    "git commit -m \"$(cat <<'EOF'\nx\nEOF)\"; rka-memory status; echo \"$(cat <<'EOF'\nEOF\n)\"",
+    "git commit -m \"$(cat <<'EOF'\nx\nEOFx y)\"; rka-memory status; echo \"\nEOF\n)\"",
 ]
 
 
@@ -627,6 +781,16 @@ def test_parallel_writes_in_one_session_all_stay_the_agents(fire, ledger_dir, pr
     fire("SessionStart", "s2", source="startup")
     assert errors(ledger_dir) == ""
     assert [e for e in events(ledger_dir) if e.kind in (Kind.USER_EDIT, Kind.USER_UNDO)] == []
+
+
+def test_a_lock_another_user_made_costs_no_event(fire, ledger_dir):
+    """A container that shares the log runs as root, and may have made the file."""
+    fire("SessionStart", source="startup")
+    (ledger_dir / "tracked.lock").mkdir()  # cannot be opened, not even by root
+    bash(fire, "ls")
+    fire("SessionEnd", reason="exit")
+    assert errors(ledger_dir) == ""
+    assert {e.kind for e in events(ledger_dir)} >= {Kind.TOOL_CALL, Kind.TOOL_RESULT, Kind.SESSION_END}
 
 
 # 9. The plugin's MCP server

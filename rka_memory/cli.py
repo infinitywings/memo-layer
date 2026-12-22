@@ -27,7 +27,8 @@ def _print(obj) -> None:
 def cmd_hook(args) -> int:
     from rka_memory.ledger import hooks
 
-    return hooks.main(args.event, sys.stdin.read(), agent=args.agent)
+    # JSON is UTF-8 whatever the locale says, and one bad byte must not cost the call.
+    return hooks.main(args.event, sys.stdin.buffer.read().decode("utf-8", errors="replace"), agent=args.agent)
 
 
 def cmd_gate(args) -> int:

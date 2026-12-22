@@ -33,11 +33,18 @@ for uv in "$(command -v uv 2>/dev/null)" "$HOME/.local/bin/uv" "$HOME/.cargo/bin
     [ "$1" = hook ] || exec "$uv" run --quiet --frozen --no-dev --project "$root" -- rka-memory "$@"
     # Not exec: uv exits 2 on its own errors, which Claude Code reads from a
     # hook as "block". A hook of ours answers on stdout and always exits 0,
-    # so any other status means it did not run.
-    "$uv" run --quiet --frozen --no-dev --project "$root" -- rka-memory "$@"
-    status=$?
+    # so any other status means it did not run. In the background, so that an
+    # agent that stops a slow hook stops uv and all it started too; dash
+    # gives such a command no stdin unless it comes from another descriptor.
+    trap 'kill "$!" 2>/dev/null; exit 0' TERM INT HUP
+    status=1
+    {
+      "$uv" run --quiet --frozen --no-dev --project "$root" -- rka-memory "$@" <&3 3<&- &
+      wait "$!"
+      status=$?
+    } 3<&0
     for event; do :; done
-    [ "$status" -eq 0 ] || not_running uv "uv could not start it (exit status $status)." "$event"
+    [ "$status" -eq 0 ] || not_running uv "uv run ended with exit status $status." "$event"
     exit 0
   fi
 done

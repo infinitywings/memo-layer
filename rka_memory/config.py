@@ -240,11 +240,14 @@ def load_tolerant(path: Path | None = None) -> Config:
     must not turn off the recording and the guard, so what parses is used,
     what does not keeps its shipped value, and `mistakes` names it.
 
-    With a mistake the hooks record and guard and do nothing else: no notes
-    are given and nothing is mined. The key that did not parse may be the one
-    that limits either, such as a scope field or the backend, and its shipped
-    value could let more through than the user meant. For the same reason
-    every prompt counts as an application's when `prompts` did not parse."""
+    With a mistake the hooks record and guard: no notes are given and nothing
+    is mined. The key that did not parse may be the one that limits either,
+    such as a scope field or the backend, and its shipped value could let more
+    through than the user meant. For the same reason every prompt counts as an
+    application's when `prompts` did not parse. The user's own check still
+    runs, if its settings did parse, because a session without its result
+    counts against what was learned, and a verdict the user types is still
+    recorded and applied."""
     try:
         return load(path)
     except Exception:  # whatever is wrong with the file, read what can be read
@@ -296,7 +299,8 @@ def _sections(path: Path) -> tuple[dict[str, Any], list[str], bool]:
             at = line + (mark.line if mark is not None else 0) + 1
             said = getattr(err, "problem", None) or (str(err) if type(err) is ValueError else "not valid YAML")
             mistakes.append(f"{name.group(1) + ': ' if name else ''}line {at}: {said}")
-            author = author and re.search("prompts|author", part) is None
+            # A part without a plain key, such as a merge (`<<: *base`), can set anything.
+            author = author and name is not None and re.search("prompts|author", part) is None
         line += part.count("\n")
     return out, mistakes, author
 

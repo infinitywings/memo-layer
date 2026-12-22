@@ -56,13 +56,14 @@ def env_file(path: str | Path) -> bool:
     return name in (".env", ".envrc") or name.startswith(".env.") or name.endswith(".env")
 
 
-def snapshot(path: str | Path, cfg: Config) -> str:
-    """Hash a written file and keep its content as a blob for later diffs.
-    A `.env` file is hashed and never copied: the user's keys are in it."""
+def snapshot(path: str | Path, cfg: Config, private: bool = False) -> str:
+    """Hash a written file and keep its content as a blob for later diffs. A
+    `private` file (`private_files`) is hashed and never copied: the user's
+    keys may be in it."""
     p = Path(path)
     if not p.is_file():
         return ABSENT
-    if p.stat().st_size > BLOB_MAX_BYTES or env_file(p):
+    if p.stat().st_size > BLOB_MAX_BYTES or private or env_file(p):
         return file_hash(p)
     return _keep(p.read_bytes(), cfg)
 
@@ -85,9 +86,11 @@ def marked(path: str | Path, cfg: Config) -> tuple[str, str | None]:
 def private_files(root: Path, paths: list[Path]) -> set[Path]:
     """Those of `paths` whose content must not be copied: `.env` files, and
     what git ignores in `root` (build output, logs, local settings). When git
-    does not answer in a repository, all of them."""
+    does not answer in a repository, all of them. It is asked only of files
+    in `root`: one outside it makes it answer nothing."""
     out = {p for p in paths if env_file(p)}
-    rest = [p for p in paths if p not in out]
+    real = root.resolve()
+    rest = [p for p in paths if p not in out and p.parent.resolve().is_relative_to(real)]
     if not rest or not (root / ".git").exists():
         return out
     names = b"\0".join(os.fsencode(p) for p in rest)
@@ -127,12 +130,21 @@ WALK_MAX_ENTRIES = 20_000
 MTIME_SLACK_NS = 2_000_000_000
 
 
+def touched(path: Path, since_ns: int) -> bool:
+    """A regular file changed since `since_ns`, read from the later of mtime
+    and ctime: `touch` can set mtime back, but setting it moves ctime to now."""
+    try:
+        st = path.lstat()
+    except OSError:
+        return False
+    return stat.S_ISREG(st.st_mode) and max(st.st_mtime_ns, st.st_ctime_ns) >= since_ns - MTIME_SLACK_NS
+
+
 def changed_since(root: Path, since_ns: int, log_dir: Path | None = None) -> tuple[list[Path], bool]:
     """Regular files under `root` changed since `since_ns`, and whether the
     walk saw everything (False past the caps, which callers must treat as
-    unknown content). A change is read from the later of mtime and ctime:
-    `touch` can set mtime back, but setting it moves ctime to now. `log_dir`,
-    the memory's own directory, is passed over: every hook changes it."""
+    unknown content). `log_dir`, the memory's own directory, is passed over:
+    every hook changes it."""
     out: list[Path] = []
     seen = 0
     own = log_dir.resolve() if log_dir is not None else None
@@ -146,11 +158,7 @@ def changed_since(root: Path, since_ns: int, log_dir: Path | None = None) -> tup
             if seen > WALK_MAX_ENTRIES:
                 return out, False
             path = Path(dirpath) / name
-            try:
-                st = path.lstat()
-            except OSError:
-                continue
-            if stat.S_ISREG(st.st_mode) and max(st.st_mtime_ns, st.st_ctime_ns) >= since_ns - MTIME_SLACK_NS:
+            if touched(path, since_ns):
                 out.append(path)
                 if len(out) > SNAPSHOT_MAX_FILES:
                     return out, False

@@ -102,10 +102,20 @@ class JsonlLedger:
             return sum(1 for _ in fh)
 
     @contextmanager
-    def exclusive(self, name: str = "gate") -> Iterator[None]:
-        """Serialize read-evaluate-append cycles across hook processes."""
-        lock = self.path.parent / f"{name}.lock"
-        with open_private(lock, "w") as fh:
+    def exclusive(self, name: str = "gate", needed: bool = True) -> Iterator[None]:
+        """Serialize read-evaluate-append cycles across hook processes. A lock
+        that is not `needed` is passed over when its file does not open, as
+        one made by the root user of a container that shares the log."""
+        try:
+            fh = open_private(self.path.parent / f"{name}.lock", "w")
+        except OSError:
+            if needed:
+                raise
+            fh = None
+        if fh is None:
+            yield
+            return
+        with fh:
             fcntl.flock(fh, fcntl.LOCK_EX)
             try:
                 yield

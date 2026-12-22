@@ -65,7 +65,7 @@ def named(err: Exception) -> str:
 _MINER_SAID: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"CLI not found on PATH"), "its command was not found"),
     (re.compile(r"timed out after"), "it timed out"),
-    (re.compile(r"/login|log ?in\b|logged out|authenticat|unauthorized|api key|HTTP 40[13]", re.IGNORECASE), "it says to log in"),
+    (re.compile(r"/login|log ?in\b|logged out|authenticat|oauth|token (?:has )?expired|unauthorized|api key|HTTP 40[13]", re.IGNORECASE), "it says to log in"),
     (re.compile(r"rate.?limit|usage limit|quota|HTTP 429", re.IGNORECASE), "it reached a usage limit"),
     (re.compile(r"unreachable"), "its endpoint could not be reached"),
     (re.compile(r"no output"), "it answered nothing"),
@@ -103,8 +103,8 @@ def _miner_ran(cfg: Config, failure: str | None) -> None:
 
 
 def mine(memory: Memory, session_id: str, force: bool = False) -> MineResult:
-    """Mine a session and keep whether the model answered. A run that called
-    no model says nothing about it and leaves the last answer standing."""
+    """Mine a session and keep whether the model gave a usable answer. A run
+    that called no model says nothing about it and leaves the last one standing."""
     from rka_memory.miner import miner
 
     cfg = memory.cfg
@@ -119,7 +119,9 @@ def mine(memory: Memory, session_id: str, force: bool = False) -> MineResult:
         _miner_ran(cfg, "neither the claude nor the codex command was found")
     elif result.status in (miner.MineStatus.BACKEND_ERROR, miner.MineStatus.NO_OUTPUT):
         _miner_ran(cfg, miner_said(result.detail))
-    elif result.status in (miner.MineStatus.MINED, miner.MineStatus.PARSE_ERROR):
+    elif result.status is miner.MineStatus.PARSE_ERROR:
+        _miner_ran(cfg, "its answer could not be read")
+    elif result.status is miner.MineStatus.MINED:
         _miner_ran(cfg, None)
     return result
 
