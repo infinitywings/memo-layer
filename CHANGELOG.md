@@ -58,6 +58,7 @@ Follow "Upgrade" in [INSTALL.md](INSTALL.md), start new sessions, and run `rka-m
 
 - A lesson goes on trial only where your check can run: an outcome command or tests pinned in that project, with `checks.isolation.python` and `checks.isolation.confine` set. The record's reason says what is missing.
 - Trials score only sessions your check judged. A session whose check was cut off, or ended without a result, counts against the lesson.
+- New: `trials.enabled: false` turns trials off. Then no agent sees a lesson that neither you nor your check confirmed, and one that only a trial validated no longer counts. Run `rka-memory export-skills` after changing it.
 - An outcome is measured from the pass rate of the trial's earlier sessions instead of from one half, so a run of lucky coins no longer promotes a lesson when nearly every session passes.
 - A repeated prompt counts against the earlier session of the same project that it repeats, not the new one.
 - A procedure that a trial promoted no longer hides one you confirmed. Both are shown until you confirm the newer.
@@ -66,7 +67,9 @@ Follow "Upgrade" in [INSTALL.md](INSTALL.md), start new sessions, and run `rka-m
 
 - What the memory system wrote is shown as `Note: "..."`, followed by its source, so its text cannot imitate the source. A lesson that rests on what your check printed says that you have not confirmed it.
 - `memory_packet` serves the project your session runs in and says which. Asked for another one, it returns an error and no lessons. Without a session id it hands out no lesson on trial.
-- `memory_explain` opens with an UNCONFIRMED notice for any record that is not validated.
+- `memory_explain` gives an agent only the level and the reason of a record that is not in force. You read its text with `rka-memory explain <id>`.
+- `rkm confirm` answers with the line that agents will read, or says why none does.
+- When you reject or confirm something, skill files that are already written follow at once, also those that only quote the rule. `rka-memory explain` escapes characters that could act on your terminal.
 - The guard also watches Monitor, PowerShell and MCP tools. It allows a quoted path to `rka-memory doctor`, the `codex mcp` lines of INSTALL.md, `grep` for the name, and git messages that mention rka-memory.
 - Parallel writes in one session can no longer be logged as your edits.
 - The MCP server is defined in the plugin's own manifest, so opening this repository as a project no longer tries to start it.

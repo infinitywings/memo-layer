@@ -494,7 +494,7 @@ def _label_one(
         # randomized trial decides (DESIGN_V2 5.3).
         evaluate = trials.evaluate_sequential if attested else trials.evaluate
         tr = evaluate(rec, world, cfg, _suspect(world, cfg, influence, withdrawn))
-        missing = trials.cannot_test(world, cfg, rec.scope.project, won=tr.status == "positive") if attested else None
+        missing = trials.cannot_test(world, cfg, rec.scope.project, won=tr.status == "positive") if attested or not cfg.trials.enabled else None
         if missing:
             why = f"hypothesis: {missing}"
         else:

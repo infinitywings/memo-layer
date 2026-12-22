@@ -27,6 +27,7 @@ import re
 import uuid
 from collections.abc import Collection
 from dataclasses import asdict, dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -34,6 +35,7 @@ from rka_memory.config import Config
 from rka_memory.domain import RecordKind, Rung
 from rka_memory.kernel import views
 from rka_memory.kernel.labels import Labels
+from rka_memory.ledger.jsonl import open_private
 from rka_memory.skills.gate import skill_name
 from rka_memory.world import RecordState, World
 
@@ -192,7 +194,10 @@ def _sign(cfg: Config) -> tuple[str, str]:
     if given != str(here):
         if not name or _log_id(Path(given))[0] == name:
             name = uuid.uuid4().hex
-        _write(here / LOG_ID, f"{name}\n{here}\n")
+        tmp = here / f"{LOG_ID}.tmp"
+        with open_private(tmp, "w") as fh:  # a file of the log's directory
+            fh.write(f"{name}\n{here}\n")
+        os.replace(tmp, here / LOG_ID)
     return name, str(here)
 
 
@@ -360,14 +365,23 @@ def export_skills(memory: Memory) -> ExportResult:
     return result
 
 
-def remove_withdrawn(memory: Memory, record_ids: Collection[str]) -> list[str]:
-    """Only the removals of an export: what a verdict runs, so that a skill the
-    user withdrew does not wait for the next mining to go. Returns what the user
-    should hear about the skill files of `record_ids`: one that stays can still
-    be loaded."""
+def bring_up_to_date(memory: Memory, record_ids: Collection[str] = (), now: datetime | None = None, limit: float | None = None) -> list[str]:
+    """An export that makes no new skill: what follows when records move, by a
+    verdict or by the gate, so that neither a skill that is out of force nor a
+    rule that is, inside another's skill, waits for the next mining to go.
+    Returns what the user should hear about the skill files of `record_ids`:
+    one that stays can still be loaded. `limit`: seconds to wait for another
+    export to end."""
     result = ExportResult()
-    with memory.ledger.exclusive("export"):
-        world = memory.current()
-        wanted = _wanted(world, memory.labels(world), memory.cfg, ExportResult())
-        _remove_stale(world, memory.cfg, wanted, _sign(memory.cfg)[0], result)
+    with memory.ledger.exclusive("export", limit=limit):
+        world, cfg = memory.current(), memory.cfg
+        labels, signed = memory.labels(world, now), _sign(cfg)
+        wanted = _wanted(world, labels, cfg, ExportResult())
+        for target, (rec, placement) in wanted.items():
+            try:
+                if (target / SKILL).is_file():
+                    _export(target, rec, render(rec, world, labels, cfg, placement), placement, signed, result)
+            except OSError as exc:
+                result.skipped.append({"record_id": rec.id, "reason": f"cannot write {target}: {_why(exc)}"})
+        _remove_stale(world, cfg, wanted, signed[0], result)
     return [s["reason"] for s in result.skipped if s["record_id"] in record_ids]

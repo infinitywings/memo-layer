@@ -465,7 +465,8 @@ def test_a_decide_call_becomes_a_decision_in_force_and_rkm_commands_amend(memory
     def typed(text):
         return fire(capsys, "UserPromptSubmit", {**base(sid, proj, tmp_path), "prompt": text})
 
-    assert typed(f"rkm confirm {dec.id}") == {"decision": "block", "reason": f"rka-memory recorded confirm for {dec.id}; now L2"}
+    assert typed(f"rkm confirm {dec.id}") == {"decision": "block", "reason": f"rka-memory recorded confirm for {dec.id}; now L2. Agents will read: "
+                                                 'Note: "Decided: Store results in SQLite. Instead of: Postgres. Because: no server." (Source: the user confirmed it.)'}
     assert typed(f"rkm impact {dec.id}")["reason"] == f"rka-memory: rejecting {dec.id} would withdraw {dec.id}. Nothing was recorded."
     assert typed(f"rkm close {dec.id} toolchain") == {
         "decision": "block",

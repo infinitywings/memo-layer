@@ -90,7 +90,10 @@ def cannot_test(world: World, cfg: Config, projects: FieldConstraint, won: bool 
     project, and runs either only with an interpreter and a confinement
     (`ledger.checks.outcome_events`). A trial opened without them would hand
     out a hypothesis that nothing ever judges. A trial already `won` has no
-    session left to score, so a missing sandbox does not undo it."""
+    session left to score, so a missing sandbox does not undo it. With trials
+    off nothing is tested and nothing a trial won stands."""
+    if not cfg.trials.enabled:
+        return "nobody has confirmed it, and trials are off (`trials.enabled`)"
     pinned = any(pin.payload.get("tests") and projects.covers(root) for root, pin in world.pins.items())
     if not (cfg.outcome.command or pinned):
         return "no outcome check is configured to test it" + (" in its project" if world.pins else "")

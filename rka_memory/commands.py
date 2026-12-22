@@ -19,10 +19,12 @@ ask the user to type one.
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import TYPE_CHECKING
 
-from rka_memory.domain import DELIVERABLE, SCOPE_FIELDS, printable
-from rka_memory.skills.export import remove_withdrawn
+from rka_memory.domain import DELIVERABLE, SCOPE_FIELDS, clock_now, printable
+from rka_memory.kernel import views
+from rka_memory.skills.export import bring_up_to_date
 
 if TYPE_CHECKING:
     from rka_memory.service import Memory
@@ -57,9 +59,10 @@ def run(memory: Memory, prompt: str, session_id: str) -> str:
         return _impact_text(memory.impact(target))
     if verb in ("confirm", "reject"):
         memory.verdict(target, confirm=verb == "confirm", session_id=session_id, reason=rest)
-        files = _settle(memory, target, session_id)
+        now = clock_now()  # one moment for the gate, the files and the reply, so that the log is labelled once for them
+        files = _settle(memory, target, session_id, now)
         others = _other_words(memory, target) if verb == "reject" else ""
-        return f"rka-memory recorded {verb} for {target}; now {_rung(memory, target)}{others}{files}"
+        return f"rka-memory recorded {verb} for {target}; now {_rung(memory, target)}{vouched(memory, target, now) if verb == 'confirm' else ''}{others}{files}"
     condition, text = None, rest
     if verb in ("update", "close"):
         cond = CONDITION.match(rest)
@@ -77,13 +80,33 @@ def run(memory: Memory, prompt: str, session_id: str) -> str:
     return f"rka-memory recorded {verb} of {target}; {target} now {_rung(memory, target)}{tail}{files}"
 
 
-def _settle(memory: Memory, target: str, session_id: str) -> str:
-    """Gate, then take away the exported skill of anything the command withdrew:
-    left to the next mining, a rejected skill could still load by itself.
+def _settle(memory: Memory, target: str, session_id: str, now: datetime | None = None) -> str:
+    """Gate, then bring the exported skills in line: left to the next mining, a
+    rejected skill could still load by itself, or hold a rejected rule.
     Returns the end of the reply: what became of a skill file that is not gone."""
-    moved = {m.payload.get("record_id") for m in memory.gate(session_id=session_id)}
-    said = remove_withdrawn(memory, moved | {target})
+    moved = {m.payload.get("record_id") for m in memory.gate(session_id=session_id, now=now)}
+    said = bring_up_to_date(memory, moved | {target}, now)
     return f". Skill files: {'; '.join(said)}" if said else ""
+
+
+def vouched(memory: Memory, record_id: str, now: datetime | None = None) -> str:
+    """The line that agents will read of what the user has just vouched for:
+    `rka-memory status` shows a note's beginning, and the words that make it an
+    order can come after it. Or why they will not read it."""
+    world, cfg = memory.current(), memory.cfg
+    labels, rec = memory.labels(world, now), world.records[record_id]
+    if not labels.by_id[record_id].deliverable:
+        return f". No agent reads it: {printable(labels.by_id[record_id].reason)}"
+    newer = [r for r in world.records.values() if r.spec.supersedes == record_id] if record_id in views.superseded(world, labels, cfg, None) else []
+    if any(r.scope == rec.scope and labels.by_id[r.id].deliverable for r in newer):
+        return ". A newer version of it is in force, and agents read that one"
+    if rec.spec.refines and not any(t in world.records and labels.by_id[t].deliverable for t in rec.spec.refines):
+        return ". Agents read it once a record that it qualifies is in force"
+    where = " where no newer version of it applies" if newer else ""
+    said = f". Agents will read{where}: {printable(views.sourced(rec, world, labels, cfg))}"
+    if rec.spec.steps:
+        said += " Steps: " + ", ".join(f"{printable(views.code(s.tool))} `{printable(views.code(s.match))}`" for s in rec.spec.steps) + "."
+    return said + (f" Check: `{printable(views.code(rec.spec.acceptance_check))}`." if rec.spec.acceptance_check else "")
 
 
 def _rung(memory: Memory, record_id: str) -> str:

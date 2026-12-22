@@ -61,6 +61,19 @@ class Memory:
         cfg = cfg or config_mod.load()
         return cls(cfg, JsonlLedger(cfg.ledger_dir / "ledger.jsonl"))
 
+    from_user_config = False  # whether `cfg` is what the user's config file says, and may be read again
+
+    def reread(self) -> None:
+        """What the user's config says now of the records that may reach an
+        agent. A mine runs for minutes, and gates and exports at its end: with
+        the settings it began with it would undo a switch made meanwhile."""
+        if not self.from_user_config:
+            return
+        now = config_mod.load_tolerant()
+        fields = ("trials", "skills_export_files", "skills_dir", "skills_codex_dir")
+        if not now.mistakes and any(getattr(now, f) != getattr(self.cfg, f) for f in fields):
+            self.cfg = replace(self.cfg, **{f: getattr(now, f) for f in fields})
+
     def world(self) -> World:
         """The projection of the log, read from its first line: the caller's
         own, to fold events into that the log does not hold."""
@@ -222,7 +235,8 @@ class Memory:
         }
         new, treated = [], []
         cfg = self.cfg
-        open_ = [rid for rid in trials.candidates(world, labels, cfg) if applicable(world.records[rid], state, world) is True]
+        gone = views.superseded(world, labels, cfg, state)  # no packet shows an older version, so nothing would be tested
+        open_ = [rid for rid in trials.candidates(world, labels, cfg) if rid not in gone and applicable(world.records[rid], state, world) is True]
         if cfg.gate.validation == "attested":
             # Alike or linked records share a coin; a cluster on hold is
             # delivered at the lower q (DESIGN_V3 step 3).

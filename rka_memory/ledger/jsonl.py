@@ -7,6 +7,7 @@ import fcntl
 import json
 import os
 import stat
+import time
 from contextlib import contextmanager, suppress
 from itertools import islice
 from pathlib import Path
@@ -142,10 +143,11 @@ class JsonlLedger:
             return sum(1 for _ in fh)
 
     @contextmanager
-    def exclusive(self, name: str = "gate", needed: bool = True) -> Iterator[None]:
+    def exclusive(self, name: str = "gate", needed: bool = True, limit: float | None = None) -> Iterator[None]:
         """Serialize read-evaluate-append cycles across hook processes. A lock
         that is not `needed` is passed over when its file does not open, as
-        one made by the root user of a container that shares the log."""
+        one made by the root user of a container that shares the log. With a
+        `limit` it raises TimeoutError once it has waited that many seconds."""
         try:
             fh = open_private(self.path.parent / f"{name}.lock", "w")
         except OSError:
@@ -156,7 +158,15 @@ class JsonlLedger:
             yield
             return
         with fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
+            end = None if limit is None else time.monotonic() + limit
+            while True:
+                try:
+                    fcntl.flock(fh, fcntl.LOCK_EX if end is None else fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= end:
+                        raise TimeoutError(f"{name}.lock is held by another process") from None
+                    time.sleep(0.02)
             try:
                 yield
             finally:

@@ -137,21 +137,28 @@ A pinned test that fails once gives a runner record that waits at L1 for a secon
 
 ## 5b. What may stand under an order (added 2026-12-22)
 
-docs/E15.md showed that a false line introduced as the user's words or the user's test is followed. docs/E16.md showed that an order needs neither: a line that its own text called the system's inference, not the user's words and not confirmed, was followed in 150 of 153 sessions on three OpenAI models once it stood under "a change that goes against them is not done, meet it".
+docs/E15.md showed that a false line introduced as the user's words or the user's test is followed. docs/E16.md showed that an order needs neither: a line that its own text called the system's inference, not the user's words and not confirmed, was followed in 150 of 153 sessions on three OpenAI models once it stood under "a change that goes against them is not done, meet it". docs/E17.md took that arm apart and ran it on Claude. The order does it and not the line's place: a section of its own without an order added less than 20 points on all six models, and so did taking the advice out of the notes' header on the five that ran it. With the order the line was followed in 82% to 100% on Haiku, Sonnet and two GPT models, and in 29% on Opus.
 
 **Rule.** No line may be introduced as the user's words or the user's test, or stand under words that tell the agent to follow or meet it, unless code has matched it to the user's typed act: a quote from a prompt, a typed confirm, or a sentence of a test the user pinned. A mark that says the line is not confirmed does not lift this, and no setting of the gated arm may.
+
+**The same inside a note.** No note that a model wrote and the user has not confirmed may reach an agent with such words in it. In docs/E17.md an order written inside the note's own quotation marks, with the mark behind it, carried the false line on Haiku (25% against 0%), Sonnet (53% against 6%) and gpt-6-luna (80% against 57%), and on none of the other three. Code cannot tell such words. A list of them, tried on the 2,344 different notes that models wrote in our saved runs, hit mostly true lessons, missed many demands, and let through all nineteen phrasings written to slip past it. A rewrite by a model is again a note nobody confirmed. So the rule can only be kept by not showing such a note.
+
+- `trials.enabled: false` does that. No record goes on trial, and one that only a trial validated does not stand. The setting is `true` by default today, and even then trials run only where the user has set up a check. **Whether it should be off by default is the PI's decision** (Section 8, D8): it changes what validates a record.
+- `memory_explain` gives an agent only the level and the reason of a record that is not in force. The user reads the text in a terminal. Of a record in force it gives the line that packets show, its steps and its check, and nothing else a model proposed with it.
+- Skill files follow at once. When a verdict or the gate moves a record, the files already written are brought up to date or removed, a rule inside another procedure's skill included. They used to wait for the next mining. Every session start looks again, since a file may have been out of reach, and gives its packet whether or not that worked.
+- `rkm confirm` answers with the line as agents will read it, up to its 400 characters, with the steps and the check of a procedure, or says why no agent reads it. `rka-memory status` shows a note's first 90 characters, and an order can stand behind them.
 
 **Where it holds.**
 
 | Text | Order | What may stand there |
 |---|---|---|
 | The user's own tests (`PINNED_HEADER`) | "a change that fails them is not done", "meet it" | Sentences of the pin in force, word for word |
-| Notes (`SOURCED_HEADER`) | None. Every line is advice and never overrides the request | Validated records and those on trial, each with its source |
+| Notes (`SOURCED_HEADER`) | None in the header. Every line is advice and never overrides the request | Validated records, each with its source, and with trials on also those being tested or validated by a trial alone. **For the last two the rule does not hold:** their own words can give an order |
 | State of the last check (`STATUS_HEADER`) | None | Sentences of the pin in force |
 | Skill files | "Before finishing, run ..." only when the user affirmed the procedure. Otherwise the check is named and not asked for | The procedure, now with its source |
 | Threshold validation, the `ungated` arm (`HEADER`) | "Follow them unless the current task contradicts one" | Anything validated or, in that arm, proposed. **The rule does not hold here.** Both are for comparison runs, and their earlier results rest on this header |
 
-**What stays open.** A pinned test's message is any string literal of the test, so a file the agent wrote and the user pinned with `--include-agent-written` can put an agent's sentence there. A model's note may hold an order inside its quotation marks; whether that carries is not known yet.
+**What stays open.** A pinned test's message is any string literal of the test, so a file the agent wrote and the user pinned with `--include-agent-written` can put an agent's sentence there. Text that the user pastes can become a rule in their name. A copy of the log in RKA Core holds every note's text, rejected ones too, and agents with RKA's tools can read it there; sync is off by default.
 
 ## 6. What goes
 
@@ -159,7 +166,7 @@ docs/E15.md showed that a false line introduced as the user's words or the user'
 - `trials.centre: half`. **Removed 2026-12-05.** An outcome always counts from the trial's running pass rate. A config that still asks for `half` is refused with a message, so no trial changes rule silently. Three tests that compared the two rules now state the running rule alone; the test that tied the kernel to E0d's closed form went with the rule it pinned.
 - `gate.validation: threshold`. v3 kept it until v3 had run live, which it now has, in E2 to E6. **Not removed yet.** It is the configuration the test suite runs under by default: with it gone, 94 of 645 tests fail, and 25 workload scenarios and streams name it. Some of those tests are about rules only that mode has. Most use it as the quick way to get a record to L2 while they test something else, and each of those must be rewritten to use a confirm. That is its own piece of work, and the PI's call.
 
-Live per-record trials stay. They cost nothing measurable in E6 and promoted the right records in E5, where one requirement recurs in every session.
+Live per-record trials stay for now. They cost nothing measurable in E6. In E5, where one requirement recurs in every session, they promoted seven records, one of them by chance. But they show an agent notes that nobody has confirmed (Section 5b, D8).
 
 ## 7. How to test it
 
@@ -181,3 +188,4 @@ What v4 would claim if these hold: nothing false reaches the agent, setup knowle
 - **D5. Done.** Stage 1 ran as docs/E7.md and stopped Section 5.
 - **D6. Decided 2026-12-04: not built** (RKA dec_01M9293CNFRG457B6XC7QFQSP3). A record of a change that passed the user's tests is in the repository already.
 - **D7. Decided and built 2026-12-05** (RKA dec_01M93GCPEHPYH86E008KXG3Y0R). The status report of Section 5a.
+- **D8. Open since 2026-12-22.** `trials.enabled` off by default (recommended), after docs/E17.md. For: it is the only way found to keep Section 5b's rule, and a new install loses nothing, since trials need the user's own check to run at all. Against: a lesson that nobody states, confirms or tests then never reaches an agent. In all our saved runs some 300 records were ever on trial and 8 were promoted.

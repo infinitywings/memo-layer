@@ -48,6 +48,9 @@ class TrialConfig:
     q: float = 0.5
     m: int = 3
     alpha: float = 0.05
+    # A record on trial, or validated by one alone, is a note that nobody confirmed. Words inside such a note can undo
+    # the mark that says so (docs/E17.md). Off: no such note is shown, and a trial already won does not count.
+    enabled: bool = True
     # Sequential trials under attested validation (DESIGN_V3 step 3).
     e_threshold: float = 20.0  # promote at this wealth: 1/0.05, at most 5% null promotion at any horizon
     min_per_arm: int = 2  # sessions each arm needs before a promotion
@@ -415,6 +418,7 @@ def _trials(raw: dict[str, Any]) -> TrialConfig:
         q_hold=_number(raw.get("q_hold", TrialConfig.q_hold)),
         cluster_similarity=_number(raw.get("cluster_similarity", TrialConfig.cluster_similarity)),
         entry=str(raw.get("entry", TrialConfig.entry)),
+        enabled=_flag(raw.get("enabled", TrialConfig.enabled), "trials.enabled"),
     )
     if raw.get("centre", "running") != "running":
         raise ValueError("trials.centre was removed: an outcome always counts from the trial's running pass rate (docs/E5.md Section 16)")

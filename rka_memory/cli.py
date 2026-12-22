@@ -19,11 +19,15 @@ def _memory(tolerant: bool = False):
     cfg = config_mod.load_tolerant()
     if cfg.mistakes and not tolerant:
         raise SystemExit(f"rka-memory: {config_mod.user_config_path()}: {'; '.join(cfg.mistakes)}")
-    return Memory.open(cfg)
+    memory = Memory.open(cfg)
+    memory.from_user_config = True
+    return memory
 
 
 def _print(obj) -> None:
-    print(json.dumps(obj, indent=2, ensure_ascii=False, default=str))
+    """JSON for a terminal: what a note says was chosen by a model, so no character of it that a terminal acts on goes out as it is."""
+    text = json.dumps(obj, indent=2, ensure_ascii=False, default=str)
+    print("".join(ch if ch.isprintable() or ch == "\n" else json.dumps(ch)[1:-1] for ch in text))
 
 
 def _fail(why: object) -> int:
@@ -71,7 +75,12 @@ def cmd_finish(args) -> int:
 
 
 def cmd_gate(args) -> int:
-    moves = _memory().gate()
+    from rka_memory.skills.export import bring_up_to_date
+
+    mem = _memory()
+    moves = mem.gate()
+    if moves:
+        bring_up_to_date(mem)
     _print([{"record_id": m.payload["record_id"], "kind": m.kind.value, **m.payload} for m in moves])
     return 0
 
@@ -119,14 +128,17 @@ def cmd_status(args) -> int:
 
     mem = _memory()
     world = mem.current()
-    waiting = set(unsettled(world, mem.labels(world), mem.cfg))
-    rows = sorted(world.records.values(), key=lambda r: (-(r.rung.order if r.rung else -2), r.id))
+    labels = mem.labels(world)
+    waiting = set(unsettled(world, labels, mem.cfg))
+    # As labelled now: a changed setting moves records before the next session writes the move down.
+    rung_of = {rid: labels.by_id[rid].rung for rid in world.records}
+    rows = sorted(world.records.values(), key=lambda r: (-rung_of[r.id].order, r.id))
     for r in rows:
-        rung = r.rung.value if r.rung else "-"
-        others = [o for o in world.wordings(r.id) if world.records[o].rung in DELIVERABLE] if r.rung not in DELIVERABLE else []
+        rung = rung_of[r.id].value
+        others = [o for o in world.wordings(r.id) if rung_of[o] in DELIVERABLE] if rung_of[r.id] not in DELIVERABLE else []
         note = f"  (in force in other words: {', '.join(others)})" if others else ""
         note = f"  (you said this and it is not in force: `rkm confirm {r.id}` if it is your rule)" if r.id in waiting else note
-        print(f"{rung:4} {r.id}  {r.spec.kind.value:10}  {printable(r.spec.content[:90])}{note}")
+        print(f"{rung:4} {r.id}  {r.spec.kind.value:10}  {printable(r.spec.content[:90])}{'…' if len(r.spec.content) > 90 else ''}{note}")
     print(f"\n{len(world.events)} events, {len(world.sessions)} sessions, {len(world.records)} records", file=sys.stderr)
     if waiting:
         print("`rka-memory explain <id>` says why a rule of yours is not in force", file=sys.stderr)
@@ -185,15 +197,18 @@ def _has_a_terminal() -> bool:
 def cmd_verdict(args) -> int:
     if not _has_a_terminal():
         return 2
-    from rka_memory.skills.export import remove_withdrawn
+    from rka_memory.commands import vouched
+    from rka_memory.skills.export import bring_up_to_date
 
     mem = _memory()
     if args.record_id not in mem.world().records:
         return _fail(f"unknown record {args.record_id}; nothing recorded")
     ev = mem.verdict(args.record_id, confirm=args.command == "confirm", reason=getattr(args, "reason", ""))
     moves = mem.gate()
-    files = remove_withdrawn(mem, {args.record_id, *(m.payload.get("record_id") for m in moves)})
+    files = bring_up_to_date(mem, {args.record_id, *(m.payload.get("record_id") for m in moves)})
     out = {"event_id": ev.id, "moves": [m.payload for m in moves if m.payload.get("record_id") == args.record_id]}
+    if args.command == "confirm":
+        out["now"] = vouched(mem, args.record_id).removeprefix(". ")
     world = mem.world()
     others = [r for r in world.wordings(args.record_id) if world.records[r].rung in DELIVERABLE]
     _print({**out, "in_force_in_other_words": others} if others and args.command == "reject" else out)

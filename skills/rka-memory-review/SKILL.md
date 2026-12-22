@@ -14,8 +14,9 @@ Use the rka-memory MCP tools:
 
 - `memory_packet` with `state: {"project": "<absolute project root>"}`:
   what a session in that project receives.
-- `memory_explain` with a record id: its rung, scope, the events that
-  support or count against it, and where it was delivered.
+- `memory_explain` with the id of a note in force: its rung, scope, the events
+  that support or count against it, and where it was delivered. Of any other
+  record it gives the rung and the reason only.
 - `memory_state`: the state detected for the working directory.
 
 Present each note with its id, what it says, its source and, from

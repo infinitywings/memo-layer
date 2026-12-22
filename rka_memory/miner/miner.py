@@ -990,6 +990,7 @@ def mine_session(
             if not _mine_window(memory, window, backend, result, replies):
                 break
     if result.appended:
+        memory.reread()
         result.exported = export_skills(memory).to_json()
     return result
 
@@ -1054,6 +1055,7 @@ def _mine_window(
     events = plan(out, world, session_id, memory.cfg, result, extraction, view)
     cost = _cost(window, tokens, seconds, tuple(unread), gave_up)
     memory.append(*events, cost)
+    memory.reread()
     result.tokens += tokens
     result.seconds += seconds
     result.prompts += 1

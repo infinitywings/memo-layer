@@ -55,7 +55,7 @@ You can take any lesson out with `rkm reject <id> <reason>`.
 <details>
 <summary>Two things the agent sees that are not validated lessons</summary>
 
-- **A lesson on trial.** About half of the sessions see it, with its source. If it rests on what your check printed, the source shows that output and says that the lesson itself is not confirmed by you. A lesson that makes no difference has at most a 5% chance of ever passing its trial, so with many lessons on trial a few will pass by luck. Trials are slow: a large effect usually needs up to about 20 sessions, and a smaller one far more.
+- **A lesson on trial.** About half of the sessions see it, with its source. If it rests on what your check printed, the source shows that output and says that the lesson itself is not confirmed by you. That does not make it safe: a false lesson whose own words demand to be followed was followed more often by three of six models ([E17](docs/E17.md)). `trials.enabled: false` turns trials off. A lesson that makes no difference has at most a 5% chance of ever passing its trial, so with many lessons on trial a few will pass by luck. Trials are slow: a large effect usually needs up to about 20 sessions, and a smaller one far more.
 - **A test report.** After the tests you marked as your check fail, the next session is told which ones failed. It describes the last run and is not itself kept as a rule.
 
 Both need your tests set up as the check.

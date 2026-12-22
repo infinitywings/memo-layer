@@ -223,7 +223,7 @@ def test_with_inline_mining_a_config_mistake_mines_nothing(home, monkeypatch):  
 def test_a_second_reject_is_reported_as_one_and_the_cached_level_follows(memory, capsys):  # noqa: F811
     _, rid = tabs_first(memory)
     replies = [commands.run(memory, f"rkm {verb} {rid}", "cli") for verb in ("reject", "confirm", "reject", "confirm", "reject")]
-    assert [r.rpartition("; now ")[2] for r in replies] == ["L4", "L2", "L4", "L2", "L4"]
+    assert [r.rpartition("; now ")[2][:2] for r in replies] == ["L4", "L2", "L4", "L2", "L4"]
     assert "records by rung: L4 1" in doctor.report(memory)
     assert [(h["from"], h["to"]) for h in memory.explain(rid)["history"]][-2:] == [("L4", "L2"), ("L2", "L4")]
     assert memory.world().anomalies == [] and memory.gate() == []

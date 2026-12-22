@@ -53,6 +53,7 @@ from rka_memory.ledger import state as state_mod
 from rka_memory.ledger.adapters import claude_code as adapter
 from rka_memory.ledger.jsonl import open_private
 from rka_memory.service import Memory
+from rka_memory.skills.export import bring_up_to_date
 from rka_memory.world import World
 
 DISABLE_ENV = "RKA_MEMORY_DISABLE"
@@ -225,6 +226,7 @@ def on_session_start(memory: Memory, payload: Mapping[str, Any]) -> Output:
     _start_checks(memory, sid, state, now)
     if not memory.cfg.mistakes:
         memory.gate(session_id=sid, now=now)
+        _skills_in_line(memory, now)
     # Before the packet, whose coins and delivery would have the log labelled anew.
     memory.troubles = health.in_log(memory, memory.current(), state.project, now)
     packet = memory.deliver(sid, state, channel="session_start", now=now)
@@ -234,6 +236,18 @@ def on_session_start(memory: Memory, payload: Mapping[str, Any]) -> Output:
     if text:
         text += f"\n(rka-memory session id: {sid}; pass it as session_id to memory_* tools.)"
     return _context("SessionStart", text)
+
+
+def _skills_in_line(memory: Memory, now: datetime) -> None:
+    """At every start, not only when the gate moved something: a skill file may
+    have been out of reach when it did, or the hook may have died between the
+    two. The packet does not wait for this or fail with it."""
+    try:
+        bring_up_to_date(memory, now=now, limit=EXPORT_WAIT)
+    except TimeoutError:
+        pass  # another process is at it, and the next start looks again
+    except Exception:
+        log_error(memory.cfg.ledger_dir, "SessionStart", "skill files")
 
 
 def _snapshot_file(memory: Memory, session_id: str) -> Path:
@@ -825,6 +839,7 @@ def _syncs(memory: Memory) -> bool:
 # the same project, and how long a detached process may take to start.
 START_WAIT_SECONDS = 10.0
 SPAWN_GRACE_SECONDS = 5.0
+EXPORT_WAIT = 1.0  # seconds a session start waits for another export of skill files
 
 
 @dataclass(frozen=True)
@@ -1070,6 +1085,7 @@ def main(event_name: str, raw_stdin: str, agent: str = "claude_code") -> int:
         cfg = config_mod.load_tolerant()
         log_dir = cfg.ledger_dir
         memory = Memory.open(cfg)
+        memory.from_user_config = True
         cfg = memory.cfg
         payload = _parse(raw_stdin)
         calls = [(event_name, payload)]

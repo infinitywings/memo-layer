@@ -180,7 +180,7 @@ def test_a_confirm_typed_at_the_cli_validates_a_file_claim(memory):
     use(memory, **OPEN)
     memory.append(*two_records().events)
     out = run(memory, "rkm confirm r_claim", CLI_SESSION)
-    assert out == "rka-memory recorded confirm for r_claim; now L2"
+    assert out == f'rka-memory recorded confirm for r_claim; now L2. Agents will read: Note: "{memory.current().records["r_claim"].spec.content}" (Source: the user confirmed it.)'
 
 
 def test_a_standing_statement_of_its_words_does_not_validate_a_file_claim():

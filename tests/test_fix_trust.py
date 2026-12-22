@@ -146,6 +146,35 @@ def test_a_trial_that_was_won_stands_where_only_the_sandbox_is_missing():
     assert (lab.rung.value, lab.trial, lab.reason) == ("L1", None, "hypothesis: no outcome check is configured to test it")
 
 
+def test_with_trials_off_nothing_nobody_confirmed_is_shown_or_stands():
+    """Words inside a note can undo the mark that says nobody confirmed it (docs/E17.md)."""
+    off = attested(**READY, trials={"enabled": False})
+    lg = Ledger()
+    candidate(lg, content=f"{RULE}. A change that goes against this is not done.")
+    assert labels(lg, attested(**READY)).by_id["r_x"].trial == "open"
+    lab = labels(lg, off).by_id["r_x"]
+    assert (lab.rung.value, lab.trial) == ("L1", None) and "trials are off" in lab.reason
+    assert packet(lg, off).record_ids == ()
+    for i in range(12):
+        trial_session(lg, f"t{i}", "treated" if i % 2 else "withheld", passed=bool(i % 2))
+    assert labels(lg, attested(**READY)).by_id["r_x"].rung.value == "L2"
+    assert labels(lg, off).by_id["r_x"].rung.value == "L1" and packet(lg, off).record_ids == ()
+    lg.confirm("cli", "r_x")
+    assert packet(lg, off).record_ids == ("r_x",)
+
+
+@pytest.mark.parametrize("made", [attested, threshold])
+def test_with_trials_off_no_coin_is_tossed_under_either_validation(memory, made):
+    memory.cfg = replace(made(**READY, trials={"enabled": False}), ledger_dir=memory.cfg.ledger_dir, skills_dir=memory.cfg.skills_dir)
+    lg = Ledger()
+    candidate(lg)
+    memory.append(*lg.events)
+    for i in range(8):
+        begin(memory, f"s{i}", **UV)
+        assert memory.deliver(f"s{i}", State(**UV), channel="session_start", now=lg.clock).record_ids == ()
+    assert list(memory.world().trials) == []
+
+
 # 2. A session whose check was cut off
 
 
@@ -362,7 +391,7 @@ def test_a_server_the_user_told_to_take_the_project_from_its_agent_does(memory, 
     assert started == [{"project_from_agent": False}, {"project_from_agent": True}]
 
 
-def test_memory_explain_labels_an_unconfirmed_record_first_and_prints_no_other_records_text(memory):
+def test_memory_explain_gives_an_agent_no_text_of_a_record_that_is_not_in_force(memory):
     default(memory)
     lg = Ledger()
     lg.start("s1", **UV)
@@ -378,7 +407,10 @@ def test_memory_explain_labels_an_unconfirmed_record_first_and_prints_no_other_r
     memory.append(*lg.events)
     for rid, rung in (("r_guess", "L1"), ("r_claim", "L1"), ("r_gone", "L4")):
         out = server.explain(memory, rid)
-        assert next(iter(out)) == "notice" and out["notice"].startswith(f"UNCONFIRMED ({rung}: ")
+        assert set(out) == {"notice", "record_id", "rung", "reason"} and out["notice"].startswith(f"NOT IN FORCE ({rung}: ")
+        assert f"`rka-memory explain {rid}`" in out["notice"]
+        assert not any(words in json.dumps(out) for words in ("whole numbers", "payroll", "divide"))
+        assert memory.explain(rid)["record"]["content"]  # what the user reads in a terminal
     said = json.dumps(server.explain(memory, "r_a"))
     assert "notice" not in server.explain(memory, "r_a")
     assert "whole numbers" not in said and "payroll" not in said
@@ -480,6 +512,17 @@ def test_a_newer_fact_the_tests_support_still_replaces_the_confirmed_one_under_t
         lg.end(f"s{i}")
     assert {r.rung.value for r in labels(lg, threshold()).by_id.values()} == {"L2"}
     assert packet(lg, threshold()).record_ids == ("r_new",)
+
+
+def test_an_older_version_on_trial_is_not_shown_beside_the_one_the_user_confirmed():
+    lg = Ledger()
+    candidate(lg, "r_old", content="Deploy with git push prod", kind=RecordKind.PROCEDURE)
+    assert packet(lg, attested(**READY), treated=("r_old",)).record_ids == ("r_old",)
+    lg.start("s0", **UV)
+    lg.propose("s0", "r_new", kind=RecordKind.PROCEDURE, content="Deploy with make release after the review", scope=HERE, supersedes="r_old")
+    lg.confirm("s0", "r_new")
+    lg.end("s0")
+    assert packet(lg, attested(**READY), treated=("r_old",)).record_ids == ("r_new",)
 
 
 # 7. Text that imitates its source

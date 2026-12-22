@@ -448,7 +448,7 @@ def test_every_mcp_tool_answers_under_the_default_validation(memory, monkeypatch
     packet = ask("memory_packet", session_id="s2")
     assert [line["record_id"] for line in packet["core"]] == ["r_a"] and "r_guess" not in packet["text"]
     assert ask("memory_explain", record_id="r_a")["reason"] == "user confirmed"
-    assert ask("memory_explain", record_id="r_guess")["notice"].startswith("UNCONFIRMED (L1: hypothesis: model-made support only)")
+    assert ask("memory_explain", record_id="r_guess")["notice"].startswith("NOT IN FORCE (L1: hypothesis: model-made support only)")
     state = ask("memory_state", session_id="s2")
     assert (state["detected"]["project"], state["session"]) == (str(tmp_path), UV)
     assert "`rkm confirm r_guess`" in ask("memory_confirm", record_id="r_guess")["message"]
