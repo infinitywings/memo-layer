@@ -1,6 +1,6 @@
 """Core sync, the config's place, skill export, the CLI and the claude miner's
 environment, under the default (attested) configuration. RKA Core is played
-in memory; tests/test_core_sync.py runs sync against a real one."""
+in memory (tests/fake_core.py); tests/test_core_sync.py goes over HTTP."""
 
 import json
 import os
@@ -11,6 +11,7 @@ import httpx
 import pytest
 import yaml
 
+from fake_core import OURS, FakeCore
 from ledger_builder import Ledger
 from rka_memory import cli, doctor
 from rka_memory import config as config_mod
@@ -20,52 +21,6 @@ from rka_memory.ledger import core
 from rka_memory.miner import backends
 from rka_memory.service import Memory
 from rka_memory.skills.export import export_skills
-
-
-OURS = "rka-memory event ledger"  # the description every version's `init` has given its project
-
-
-class FakeCore:
-    """The four calls sync, pull and init make, with Core's answers: a note
-    sent twice comes back, one sent with other tags or text is a 409."""
-
-    def __init__(self) -> None:
-        self.projects: list[dict] = []
-        self.notes: dict[str, list[dict]] = {}
-        self.writes = 0
-
-    def project(self, name: str, description: str) -> str:
-        pid = f"prj_{len(self.projects):03d}"
-        self.projects.append({"id": pid, "name": name, "description": description})
-        self.notes[pid] = []
-        return pid
-
-    def events(self, pid: str) -> list[int]:
-        return [json.loads(n["content"])["payload"]["n"] for n in self.notes[pid]]
-
-    def __call__(self, req: httpx.Request) -> httpx.Response:
-        pid, path = req.headers.get("X-RKA-Project"), req.url.path
-        if path == "/api/projects" and req.method == "GET":
-            return httpx.Response(200, json=self.projects)
-        body = json.loads(req.content) if req.method == "POST" else {}
-        if path == "/api/projects":
-            if any(p["name"] == body["name"] for p in self.projects):
-                return httpx.Response(409, json={"detail": f"Project name '{body['name']}' already exists"})
-            self.project(body["name"], body["description"])
-            return httpx.Response(200, json=self.projects[-1])
-        if pid not in self.notes:
-            return httpx.Response(404, json={"detail": "no such project"})
-        held = {n["request_id"]: n for n in self.notes[pid]}
-        if path.startswith("/api/notes/write-receipts/"):
-            return httpx.Response(200, json={"entry": held[path.rsplit("/", 1)[1]]})
-        if req.method == "GET":
-            at, size = int(req.url.params["offset"]), int(req.url.params["limit"])
-            return httpx.Response(200, json=self.notes[pid][at : at + size])
-        if body["request_id"] in held:
-            return httpx.Response(201 if held[body["request_id"]] == body else 409, json={})
-        self.writes += 1
-        self.notes[pid].append(body)
-        return httpx.Response(201, json=body)
 
 
 @pytest.fixture
