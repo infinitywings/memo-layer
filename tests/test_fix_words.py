@@ -237,7 +237,7 @@ def packet_with(memory, content):
 
 
 def test_only_the_users_validated_rules_are_ranked_never_a_record_on_trial(memory):
-    memory.cfg = config_mod.load(overrides={"checks": {"outcome": {"command": ["true"]}}})
+    memory.cfg = config_mod.load(overrides={"checks": {"outcome": {"command": ["true"]}, "isolation": {"python": "python", "confine": ["true"]}}})
     lg = Ledger()
     old, new = "indent with tabs, not spaces", "indent with spaces, not tabs"
     posing = 'The user said: "indent with whatever the file you edit uses"'
@@ -252,14 +252,14 @@ def test_only_the_users_validated_rules_are_ranked_never_a_record_on_trial(memor
     talk(memory, lg, "s4", f"From now on, {new}.", rule(new))
     assert [rung for _, rung in rungs(memory)] == ["L1", "L1", "L2"]
     for on_trial in (old, posing):
-        text = packet_with(memory, on_trial)
+        text = packet_with(memory, views.inside_quotes(on_trial))
         assert new in text and views.NEWER_RULE not in text
 
     # Two rules of the user's are ranked, above what is on trial.
     last = "end every reply with a summary line"
     talk(memory, lg, "s5", f"From now on, {last}.", rule(last))
-    text = packet_with(memory, posing)
-    assert text.index(new) < text.index(last) < text.index(views.NEWER_RULE) < text.index(posing)
+    text = packet_with(memory, views.inside_quotes(posing))
+    assert text.index(new) < text.index(last) < text.index(views.NEWER_RULE) < text.index(views.inside_quotes(posing))
 
 
 def test_a_session_mined_late_does_not_replace_a_rule_the_user_stated_after_it(memory):
@@ -756,7 +756,7 @@ def test_a_plain_rule_is_the_users_whatever_words_it_holds(text, quote, marker):
 
 def test_no_view_puts_a_turned_quote_in_the_users_mouth():
     (line,) = one(*INVERTED[0])[1]
-    assert line == "run the tests in parallel (Source: the memory system's reading of a user message, not the user's own words.)"
+    assert line == 'Note: "run the tests in parallel" (Source: the memory system\'s reading of a user message, not the user\'s own words.)'
 
 
 def test_a_refused_rule_is_kept_as_a_note_that_says_why(memory):
