@@ -23,7 +23,7 @@ from rka_memory import anchors, fingerprint, service
 from rka_memory.domain import Actor, Event, Integrity, Kind, RecordKind, State, collapse, derived_id, integrity
 from rka_memory.kernel import evidence, influence, taint, trials, views
 from rka_memory.kernel.labels import label
-from rka_memory.ledger import hooks, jsonl, recall
+from rka_memory.ledger import hooks, jsonl, recall, signals
 from rka_memory.miner.dedup import similarity
 from rka_memory.service import Memory
 from rka_memory.world import World, project
@@ -108,15 +108,15 @@ def taint_file(blobs: Path, text: str) -> str:
     return sha
 
 
-def test_a_session_start_and_a_prompt_read_the_log_once_and_label_it_once(session, work):
+def test_a_session_start_and_a_first_prompt_read_the_log_once_and_label_it_once(session, work):
     total = session("SessionStart", source="startup")
     assert set(work.lines.values()) == {1} and total - 1 <= len(work.lines) <= total and work.labels == 1
     assert work.stored == 5, "the first label looks for the rules in all the agent printed before the last of them, once"
     total = session("UserPromptSubmit", prompt="fix the bug in calc.py", prompt_id="p1")
     assert set(work.lines.values()) == {1} and len(work.lines) <= total and work.labels == 1
     assert work.stored == 0, "the next one has its answers"
-    total = session("UserPromptSubmit", prompt="and the other one", prompt_id="p2")
-    assert set(work.lines.values()) == {1} and len(work.lines) <= total and work.labels == 0
+    session("UserPromptSubmit", prompt="and the other one", prompt_id="p2")
+    assert (sum(work.lines.values()), work.labels) == (7 + 7 + 1, 0), "a later one reads the starts, the prompts and the packets given at a start"
 
 
 def test_a_tool_call_does_not_read_the_log(session, work):
@@ -201,6 +201,29 @@ def test_the_shared_projection_is_the_log_whatever_happens_to_it(tmp_path):
             assert memory.labels(now=now).by_id == label(plain, config, now).by_id, seed
         log.unlink()
         assert memory.current() == World()
+
+
+def test_a_repeat_is_found_among_the_prompts_alone_as_in_the_whole_log(tmp_path):
+    repeats = 0
+    for seed in range(200):
+        r, home = random.Random(seed), tmp_path / str(seed)
+        lg, config = random_log(r, home / "blobs"), attested(ledger={"dir": str(home)})
+        (home / "ledger.jsonl").write_bytes(damaged(r, b"".join(lines_of(lg.events))))
+        memory, asked = Memory.open(config), r.choice([e.payload["text"] for e in lg.events if e.kind is Kind.USER_MSG] or ["rerun pytest"])
+        prompt = lg.user_msg(r.choice(["s1", "s3", "new"]), asked)
+        found = [signals.detect_repeat(world, prompt, config) for world in (memory.prompts(), memory.world())]
+        assert [f and f.payload for f in found] == [found[0] and found[0].payload] * 2, seed
+        repeats += found[0] is not None
+    assert repeats > 50
+
+
+def test_a_prompt_in_a_log_that_lost_the_first_one_is_the_first(session, work):
+    session("SessionStart", source="startup")
+    session("UserPromptSubmit", prompt="fix the bug", prompt_id="p1")
+    log = session.home / "ledger.jsonl"
+    log.write_bytes(b"".join(line for line in log.read_bytes().splitlines(keepends=True) if b"fix the bug" not in line))
+    session("UserPromptSubmit", prompt="and the other one", prompt_id="p2")
+    assert work.labels == 1 and Memory.open().world().session("live").events[-1].payload["channel"] == "prompt"
 
 
 def test_events_with_gives_the_events_of_the_lines_that_hold_a_text(tmp_path):

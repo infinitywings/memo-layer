@@ -479,6 +479,26 @@ def _rkm_command(memory: Memory, session_id: str, prompt: str) -> Output:
         return _block(str(err))
 
 
+def _has_prompt(world: World, session_id: str) -> bool:
+    return session_id in world.sessions and any(ev.kind is Kind.USER_MSG for ev in world.sessions[session_id].events)
+
+
+def _before_prompt(memory: Memory, session_id: str) -> tuple[World, State]:
+    """What a prompt is held against, and the state it comes in. A session's
+    first prompt gets a packet, for which the whole log is read. A later one
+    is only looked up among the prompts before it (`signals.detect_repeat`),
+    so for it the log is read for who started where and what they typed. The
+    first prompt also gives the kept state its task class, which tells them
+    apart; if the log then holds no prompt of the session, it is read whole."""
+    state, _ = _session_state(memory, session_id)
+    if state.task_class is not None:
+        world = memory.prompts()
+        if _has_prompt(world, session_id):
+            return world, state
+    world = memory.current()
+    return world, memory.session_state(session_id, world)
+
+
 def on_user_prompt_submit(memory: Memory, payload: Mapping[str, Any]) -> Output:
     sid = adapter.session_id(payload)
     prompt = adapter.prompt_text(payload)
@@ -488,17 +508,16 @@ def on_user_prompt_submit(memory: Memory, payload: Mapping[str, Any]) -> Output:
     typed = author is Actor.USER
     if typed and signals.RKM_COMMAND.match(prompt):
         return _rkm_command(memory, sid, prompt)
-    world = memory.current()
-    session = world.session(sid)
-    first = not any(ev.kind is Kind.USER_MSG for ev in session.events)
-    msg = adapter.user_msg_event(payload, memory.cfg, session.state.hash(), author)
+    world, state = _before_prompt(memory, sid)
+    first = not _has_prompt(world, sid)
+    msg = adapter.user_msg_event(payload, memory.cfg, state.hash(), author)
     new = [msg]
     repeat = signals.detect_repeat(world, msg, memory.cfg) if typed else None
     if repeat is not None:
         new.append(repeat)
     if first:
         task = state_mod.classify_task(prompt, memory.cfg)
-        new.append(adapter.task_class_judgment(sid, task, session.state.hash()))
+        new.append(adapter.task_class_judgment(sid, task, state.hash()))
     memory.append(*new)
     if not first:
         return None

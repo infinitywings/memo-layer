@@ -121,15 +121,16 @@ class JsonlLedger:
                 continue
             yield ev
 
-    def events_with(self, text: str) -> list[Event]:
-        """The events whose line holds `text`, found without parsing another:
-        a long log takes longer to parse than some hooks may."""
-        wanted = text.encode()
+    def events_with(self, *texts: str) -> list[Event]:
+        """The events whose line holds one of `texts`, found without parsing
+        another: a long log takes longer to parse than some hooks may."""
+        wanted = [text.encode() for text in texts]
         try:
             data = self.path.read_bytes()
         except FileNotFoundError:
             return []
-        return list(self.events_in(line for line in data.split(b"\n") if wanted in line)) if wanted in data else []
+        wanted = [text for text in wanted if text in data]
+        return list(self.events_in(line for line in data.split(b"\n") if any(text in line for text in wanted))) if wanted else []
 
     def follow(self) -> Follower:
         return Follower(self)

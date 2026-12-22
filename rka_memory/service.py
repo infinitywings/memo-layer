@@ -80,6 +80,11 @@ class Memory:
         self._shared = held
         return held.world
 
+    def prompts(self) -> World:
+        """The projection of the sessions' starts and the prompts alone, in
+        the order of the log, whose other lines are not parsed."""
+        return project(self.ledger.events_with('"session_start"', '"user_msg"'))
+
     def append(self, *events: Event) -> None:
         self.ledger.append(events)
 
