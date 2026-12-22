@@ -73,6 +73,17 @@ class Upstream:
         return httpx.Response(200, content=self.stream, headers={"content-type": "text/event-stream"})
 
 
+def logged(proxy: plan.Proxy, n: int) -> list[dict]:
+    """The usage rows, once there are `n`: the server writes one after the
+    last byte of its answer, so the client can be back here first."""
+    deadline = time.monotonic() + 10
+    while True:
+        rows = [json.loads(line) for line in proxy.paths.usage.read_text().splitlines()] if proxy.paths.usage.exists() else []
+        if len(rows) >= n or time.monotonic() > deadline:
+            return rows
+        time.sleep(0.01)
+
+
 def proxy_for(paths: plan.Paths, upstream: Upstream) -> plan.Proxy:
     client = httpx.Client(transport=httpx.MockTransport(upstream))
     return plan.Proxy(paths, plan.Tokens(paths, client), client, upstream="https://api.test/v1")
@@ -158,7 +169,7 @@ def test_the_chat_route_builds_a_completion_from_the_stream(tmp_path):
     assert doc["usage"] == {"prompt_tokens": 100, "completion_tokens": 7, "total_tokens": 107}
     assert up.bodies == [{"model": "m1", "input": [{"role": "user", "content": "mine this"}], "instructions": "rules",
                           "store": False, "stream": True}]
-    [row] = [json.loads(line) for line in proxy.paths.usage.read_text().splitlines()]
+    [row] = logged(proxy, 1)
     assert (row["route"], row["terminal"], row["input"], row["cached"], row["output"]) == ("chat", "response.completed", 100, 40, 7)
 
 
@@ -190,7 +201,7 @@ def test_the_responses_route_streams_through_and_wants_the_proxy_key(tmp_path):
         assert [e["type"] for e in events] == ["response.output_text.delta", "response.completed"]
     finally:
         server.shutdown()
-    [row] = [json.loads(line) for line in proxy.paths.usage.read_text().splitlines()]
+    [row] = logged(proxy, 1)
     assert (row["route"], row["dropped"], row["terminal"], row["output"]) == ("responses", ["temperature"], "response.completed", 7)
 
 
@@ -209,8 +220,7 @@ def test_a_stream_held_open_on_keepalives_is_ended_unfinished(tmp_path):
     finally:
         server.shutdown()
     assert "response.completed" not in types
-    rows = [json.loads(line) for line in proxy.paths.usage.read_text().splitlines()]
-    assert [r["terminal"] for r in rows] == ["stalled", "stalled"]
+    assert [r["terminal"] for r in logged(proxy, 2)] == ["stalled", "stalled"]
 
 
 def post_responses(proxy: plan.Proxy) -> httpx.Response:
@@ -231,7 +241,7 @@ def test_an_overload_before_any_output_is_answered_with_a_503_the_caller_retries
     proxy = proxy_for(record(tmp_path, saved_at=time.time()), Upstream(sse({"type": "response.created"}, overloaded())))
     resp = post_responses(proxy)
     assert (resp.status_code, resp.json()["error"]["code"]) == (503, "server_is_overloaded")
-    [row] = [json.loads(line) for line in proxy.paths.usage.read_text().splitlines()]
+    [row] = logged(proxy, 1)
     assert (row["status"], row["terminal"], row["code"]) == (503, "response.failed", "server_is_overloaded")
 
 
