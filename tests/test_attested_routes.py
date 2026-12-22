@@ -14,7 +14,7 @@ from dataclasses import replace
 
 import pytest
 
-from ledger_builder import Ledger, attested
+from ledger_builder import Ledger, attested, threshold
 from rka_memory import cli
 from rka_memory.commands import run
 from rka_memory.domain import FieldConstraint, Kind, RecordKind, Scope, State
@@ -251,6 +251,76 @@ def test_the_impact_preview_names_the_skills_that_would_go():
     lg = Ledger()
     confirmed(lg, "r_proc", "s0", **PROC)
     assert impact(project(lg.events), attested(), lg.clock, "r_proc")["skills"] == ["rka-r-proc"]
+
+
+# What the check attested, once the user or the miner has more to say of it
+
+
+def test_confirming_what_the_check_attested_keeps_its_place():
+    """The place is where the record became valid, not where it was confirmed."""
+    lg = Ledger()
+    printed(lg, "r_ops", "s1", "s2")
+    confirmed(lg, "r_conf", "s3", content="calc.py has four functions")
+    before = labels(lg).by_id["r_ops"].since
+    lg.confirm("cli", "r_ops")
+    lab = labels(lg).by_id["r_ops"]
+    assert (lab.reason, lab.since) == ("user confirmed", before)
+
+
+def test_what_the_check_attested_takes_a_new_place_once_the_user_spoke_against_it():
+    lg = Ledger()
+    printed(lg, "r_ops", "s1", "s2")
+    confirmed(lg, "r_conf", "s3", content="calc.py has four functions")
+    lg.start("s4", **UV)
+    lg.deliver("s4", "r_ops")
+    lg.link("r_ops", lg.user_msg("s4", "that rule is out of date"), "counter", statement={"quote": "that rule is out of date"})
+    lg.end("s4")
+    assert rr(lg, "r_ops") == ("L1", "the user's own words against it after the last affirmation")
+    lg.confirm("cli", "r_ops")
+    after = labels(lg).by_id
+    assert after["r_ops"].since > after["r_conf"].since
+
+
+def test_which_valid_records_retire_when_nobody_touches_them():
+    """docs/LADDER.md, Retirement: only a trial's winner retires, and words the
+    check printed again after the window come too late."""
+    lg = Ledger()
+    printed(lg, "r_ops", "s1", "s2")
+    lg.advance(days=61)
+    assert rr(lg, "r_ops")[0] == "L2"
+    lg = Ledger()
+    won(lg, "r_won", content="Register each new function in calc.OPERATIONS")
+    assert rr(lg, "r_won")[0] == "L2"
+    lg.advance(days=61)
+    assert rr(lg, "r_won") == ("L4", "untouched for 60 days")
+    lg = Ledger()
+    printed(lg, "r_ops", "s1")
+    lg.advance(days=61)
+    printed(lg, "r_ops", "s2")
+    assert rr(lg, "r_ops") == ("L4", "untouched for 60 days")
+    lg.confirm("cli", "r_ops")
+    assert rr(lg, "r_ops") == ("L2", "user confirmed")
+
+
+def test_a_miners_restriction_withholds_nothing_whatever_failed():
+    """The same log withholds the record under threshold validation. The user
+    never confirmed the record, which alone would keep it there too."""
+    lg = Ledger()
+    for sid in ("s1", "s2"):
+        lg.start(sid, **UV)
+        if sid == "s1":
+            lg.propose(sid, "r_ops", content=CHECKED)
+        lg.link("r_ops", lg.outcome_output(sid, 1, CHECKED + "\n"), statement={"quote": CHECKED})
+        lg.link("r_ops", lg.test(sid, True))
+        lg.end(sid)
+    lg.start("s3", **UV)
+    lg.deliver("s3", "r_ops")
+    lg.propose("s3", "r_q", content="only for functions that take numbers", refines=("r_ops",))
+    lg.link("r_q", lg.test("s3", True))
+    lg.test("s3", False)
+    lg.end("s3")
+    under = {c.gate.validation: labels(lg, c).by_id["r_ops"] for c in (attested(**BOTH), threshold(**BOTH))}
+    assert {v: (lab.rung.value, lab.withheld_by) for v, lab in under.items()} == {"attested": ("L2", ()), "threshold": ("L2", ("r_q",))}
 
 
 # A trial
