@@ -5,6 +5,7 @@ import base64
 import hashlib
 import importlib.util
 import json
+import socket
 import stat
 import sys
 import threading
@@ -124,6 +125,44 @@ def test_the_id_token_and_the_plan_scope_are_checked_before_anything_is_saved():
     tokens = {"id_token": "i", "access_token": "a", "refresh_token": "r", "expires_in": 3600, "scope": "openid email"}
     with pytest.raises(plan.PlanError, match="plan usage was not granted"):
         plan.record_from(tokens, good, "oaiapp_9", "urn:uuid:h", now)
+
+
+def test_a_sign_in_opens_the_browser_and_saves_the_record_with_mode_600(tmp_path, monkeypatch, capsys):
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    asked: dict = {}
+
+    def browser(url: str) -> bool:
+        asked.update(urllib.parse.parse_qsl(urllib.parse.urlparse(url).query))
+        back = f"{asked['redirect_uri']}?" + urllib.parse.urlencode(
+            {"code": "c", "state": asked["state"], "client_id": "oaiapp_1"})
+
+        def visit() -> None:  # the listener starts after the browser is opened
+            for _ in range(100):
+                try:
+                    httpx.get(back, timeout=5)
+                    return
+                except httpx.ConnectError:
+                    time.sleep(0.05)
+
+        threading.Thread(target=visit, daemon=True).start()
+        return True
+
+    def exchange(url: str, data: dict, timeout: float) -> httpx.Response:
+        assert url == plan.TOKEN_URL and data["client_id"] == "oaiapp_1" and data["code"] == "c"
+        assert plan.b64url(hashlib.sha256(data["code_verifier"].encode()).digest()) == asked["code_challenge"]
+        claims = {"iss": plan.AUTH, "aud": "oaiapp_1", "nonce": asked["nonce"], "exp": time.time() + 60, "sub": "sub-1"}
+        return httpx.Response(200, json={"id_token": jwt(claims), "access_token": "secret-access",
+                                         "refresh_token": "secret-refresh", "expires_in": 3600, "scope": plan.SCOPES})
+
+    monkeypatch.setattr(plan.webbrowser, "open", browser)
+    monkeypatch.setattr(plan.httpx, "post", exchange)
+    paths = plan.Paths(tmp_path / "plan")
+    assert plan.login(paths, port, open_browser=True) == 0
+    assert stat.S_IMODE(paths.record.stat().st_mode) == 0o600
+    assert plan.read_record(paths)["client_id"] == "oaiapp_1"
+    assert "secret" not in capsys.readouterr().out
 
 
 def test_a_responses_body_loses_the_fields_the_plan_route_rejects():

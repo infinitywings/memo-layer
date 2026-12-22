@@ -35,12 +35,12 @@ import hashlib
 import json
 import os
 import secrets
-import subprocess
 import sys
 import threading
 import time
 import urllib.parse
 import uuid
+import webbrowser
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -274,7 +274,7 @@ def login(paths: Paths, port: int, open_browser: bool) -> int:
     print("Open this URL, sign in to ChatGPT and allow plan usage:", flush=True)
     print(url if attempt.registering else url.split("&id_token_hint=")[0] + "&id_token_hint=<redacted>", flush=True)
     if open_browser:
-        subprocess.run(["open", url], check=False)
+        webbrowser.open(url)
     code, client_id = attempt.callback(wait_for_callback(port))
     resp = httpx.post(TOKEN_URL, data={
         "grant_type": "authorization_code", "client_id": client_id, "code": code,
