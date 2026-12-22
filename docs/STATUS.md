@@ -8,11 +8,11 @@ A memory layer for coding agents in which a record reaches the agent only when e
 
 | Design | Document | State |
 |---|---|---|
-| v2, threshold validation | [DESIGN_V2.md](DESIGN_V2.md) | Built. Still the mode the test suite runs under by default. |
+| v2, threshold validation | [DESIGN_V2.md](DESIGN_V2.md) | Built, and kept for comparison. Tests of it carry the marker `threshold`; the suite runs under v3. |
 | v3, attested validation: the user's typed words (U), the output of the user's check (X), never what the agent's actions shape (A) | [DESIGN_V3.md](DESIGN_V3.md) | Built, and run live in E2 to E9. |
 | v4 | [DESIGN_V4.md](DESIGN_V4.md) | Decided 2026-12-04 and 05. Built: records the runner proposes for the user's confirm (D1), the status report for the first retry (D7). Removed: the gloss and the `half` centre (D4). Withdrawn: working rules and the replay trial (Section 5). Kept by the PI's decision: the threshold mode. |
 
-Work happens on `release/0.1`, and `main` follows it. The package version is 0.1.1.
+Work happens on `release/0.1`, and `main` follows it. The package version is 0.2.0.
 
 ## Experiments
 
@@ -47,7 +47,7 @@ E0b, E0d and E1 came before the documents began. Their scripts are `scripts/e0b_
 - **What the results show so far.** The gain comes from information the agent had no other way to get: the runner's sentence about a hidden failure (E8, E9), the user's own tests (E5). A model that passes the same sentence on loses little. Harm to outcomes is shown only for planted false claims (E2, E4). E8 and E9 rest on five tasks and one model, and [E10](E10.md) repeats them on more.
 - **Baselines.** No published memory system has been run on our streams. E9's writer uses Reflexion's prompt, without the test output Reflexion was built for. [E11](E11.md) is to run Dynamic Cheatsheet and a plain log of past failures.
 - **Scale.** Two repositories and 19 tasks on the public benchmark. Another benchmark is separate work.
-- **Threshold mode.** Its removal needs a rewrite of 94 tests and 25 scenario files (DESIGN_V4 Section 6).
+- **Threshold mode.** Its removal needs 25 scenario files rewritten (DESIGN_V4 Section 6) and the 68 tests that label under it alone dropped.
 - **Not verified live.** The confirm path of a runner-proposed record with a real agent. The status report beside other records, or on a second model. Only the Claude Code adapter writes `tests_seen`; dsh and Codex are not wired.
 - **Review list.** Off until `review.per_session` is set.
 

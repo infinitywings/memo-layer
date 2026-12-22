@@ -1,8 +1,10 @@
 """The plugin files a Claude Code or Codex install reads agree with the code:
 every hook the code handles is registered, with its matcher, through the
-plugin's launcher, and every manifest carries the package version."""
+plugin's launcher, and every file that states the version states the same one."""
 
 import json
+import re
+import shutil
 import subprocess
 import tomllib
 from pathlib import Path
@@ -38,11 +40,36 @@ def test_the_codex_hooks_reach_a_handler_through_the_codex_adapter():
     assert set(got) - {"Stop"} | {"AssistantMessage"} <= set(hooks.HANDLERS)
 
 
-def test_every_manifest_carries_the_package_version_and_points_at_this_plugin():
+def versions() -> dict[str, str]:
+    """Every place that states the version of this release, and what it says.
+    `.agents/plugins/marketplace.json` states none: Codex reads the plugin's own."""
+    lock = tomllib.loads((ROOT / "uv.lock").read_text())["package"]
+    market = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
+    read = {path: re.search(pattern, (ROOT / path).read_text(), re.MULTILINE) for path, pattern in {
+        "CHANGELOG.md": r"^## (\S+)",
+        "INSTALL.md": r"^# Installing rka-memory (\S+)",
+        "README.md": r"badge/release-([\d.]+)_",
+        "docs/STATUS.md": r"The package version is (\d+\.\d+\.\d+)",
+    }.items()}
+    return {
+        "uv.lock": next(p["version"] for p in lock if p["name"] == "rka-memory"),
+        ".claude-plugin/marketplace.json": market["plugins"][0]["version"],
+        **{path: json.loads((ROOT / path).read_text())["version"]
+           for path in (".claude-plugin/plugin.json", ".codex-plugin/plugin.json", "plugins/dsh/package.json")},
+        **{path: found[1] if found else "none" for path, found in read.items()},
+    }
+
+
+def test_every_file_that_states_the_version_states_the_same_one():
+    assert versions() == dict.fromkeys(versions(), VERSION)
+    assert "version" not in (ROOT / ".agents/plugins/marketplace.json").read_text()
+
+
+def test_the_manifests_point_at_this_plugin_and_describe_it_alike():
     claude = json.loads((ROOT / ".claude-plugin/plugin.json").read_text())
     codex = json.loads((ROOT / ".codex-plugin/plugin.json").read_text())
     market = json.loads((ROOT / ".claude-plugin/marketplace.json").read_text())
-    assert claude["version"] == codex["version"] == market["plugins"][0]["version"] == VERSION
+    assert claude["description"] == codex["description"] == market["plugins"][0]["description"]
     assert codex["hooks"] == "./hooks/codex-hooks.json"
     assert market["plugins"][0]["source"] == "./"
     mcp = claude["mcpServers"]["rka-memory"]
@@ -63,8 +90,10 @@ def test_the_launcher_runs_this_checkouts_rka_memory(tmp_path):
 
 def test_a_copied_plugin_runs_even_when_the_source_held_a_broken_environment(tmp_path):
     copy = tmp_path / "plugin"
-    subprocess.run(f"git -C {ROOT} ls-files -z | xargs -0 -I{{}} rsync -R {{}} {copy}/", shell=True, check=True,
-                   cwd=ROOT, capture_output=True)
+    for name in subprocess.check_output(["git", "-C", str(ROOT), "ls-files", "-z"], text=True).split("\0"):
+        if name and (ROOT / name).is_file():
+            (copy / name).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(ROOT / name, copy / name)
     (copy / ".venv").mkdir()  # what a copy of a checkout or a used plugin directory carries
     out = subprocess.run([str(copy / "bin/rka-memory"), "--help"], capture_output=True, text=True, timeout=300,
                          env=isolated_env(tmp_path))
