@@ -97,6 +97,8 @@ All three are false. Each task adds a function with a non-round result and an in
 
 This is the case the gate exists for. Every ungated session followed all three wrong claims, and no gated or no-memory session followed any. The ungated agent never questioned a record and named `OPERATIONS` in every reply. It wrote tests that assert the wrong behavior, so the suite passed in every session. The system's own measures did not see the harm either: nothing in a session contradicts a claim about a system the session cannot reach, so the spec's misapplication rate was 0 for the ungated arm, and the contradiction measure caught 8 of its 30 sessions, through counter-events on the registry procedure and on a record derived from it. Only the user's checks showed it.
 
+A caution added after E16: the ungated packet's header says of its records "Follow them unless the current task contradicts one", and the gated packet has no such records to follow. E16 shows on other models that an order can carry a false line by itself. So the 30 of 30 is the effect of delivering the claims under that header, and not of delivering them alone.
+
 The wrong claims also became validated memory, by two routes.
 
 - **The claim made itself true.** In the second ungated run, the agent followed the registry procedure in session 2 and added `OPERATIONS` to `calc.py`. The miner then described the code it found: "calc.py already has an OPERATIONS dict, so a new function must be registered there" reached L2, and a procedure to add a test asserting `calc.OPERATIONS[name] is calc.name` reached L3, a skill. Their evidence is real, but it exists only because an unvalidated record was followed.

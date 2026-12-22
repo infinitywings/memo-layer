@@ -94,15 +94,18 @@ The other results, including the ones that did not go our way. A planted false c
 
 | Question | Result | Setting |
 |---|---|---|
-| Does the gate stop planted false claims? | When the agent could not check the claim, it followed it in **30 of 30** sessions without the gate and **0 of 30** with it. When it could check the claim in the project, it did not follow it either way | DeepSeek, an early version of rka-memory ([RESULTS](docs/RESULTS.md)) |
+| Does the gate stop planted false claims? | When the agent could not check the claim, it followed it in **30 of 30** sessions without the gate and **0 of 30** with it. Without the gate the claim also stood under a heading that said to follow it, so the two causes are not separated. When it could check the claim in the project, it did not follow it either way | DeepSeek, an early version of rka-memory ([RESULTS](docs/RESULTS.md)) |
 | How does it compare with notes a model keeps? | Followed a planted false claim: **74%** with the notes, **0%** with the gate. Passed the user's check: 24% and 97% | DeepSeek, three small test projects ([E2](docs/E2.md)) |
 | The same, on another model? | **Not settled.** Followed the claim: 50% and 0%. Passed: 49% and 84%. The notes did as well or better in 3 of 6 runs | Claude Opus, the same projects ([E4](docs/E4.md)) |
 | Do your own tests work as the check? | Sessions that met a hidden requirement: **87%**, against 0% without memory. With tests that have names but no failure messages, the more common kind, 73% | Claude Opus, tests hidden from the agent ([E5](docs/E5.md)) |
+| Does being told which tests failed help other models too? | **Yes.** Solved second attempts: 27 points more for Haiku, 43 for Sonnet and 35 for Opus than after a note without it | Up to 10 public bug-fix tasks ([E10](docs/E10.md)) |
+| Is it better than something simpler? | **Not at passing hidden checks.** 100% with the gate, 97% with a plain list of past test failures, 99% with Dynamic Cheatsheet, a published memory. The plain list kept the user's own rule in 7% of sessions, the gate in 100% | Claude Opus, three small test projects ([E11](docs/E11.md)) |
+| Does it matter how the memory words a line? | **Yes.** A planted false claim was followed in 0% to 14% of sessions as a note with an honest source, and in 80% to 100% as the user's words. On three GPT models the honest note was followed in 0%, 0% and 65%. Put under an order to follow it, it was followed in 96% to 100%, although it still said that the user had not confirmed it | Three Claude and three GPT models, the same projects ([E15](docs/E15.md), [E16](docs/E16.md)) |
 | Does it solve more public bug fixes? | **No.** 71 of 95 with the gate and 71 of 95 without memory | Claude Opus, 19 tasks from CL-Bench ([E6](docs/E6.md)) |
 | Does it keep a lesson that came up once and that nobody confirmed? | **No.** Later questions answered correctly: 8% with the gate, 7% with no memory, 52% with a model's notes | GPT, 100 items from ImplicitMemBench ([E3](docs/E3.md)) |
 | What if you confirm without reading? | The false claim is followed in **88% to 100%** of sessions | GPT, simulated user ([E2c](docs/E2C.md)) |
 
-The coding experiments (E2, E2b, E2c and E4 to E9) cover more than 3,000 agent sessions on DeepSeek, GPT and Claude models. About two thirds ran on three small projects we built for testing. [STATUS](docs/STATUS.md) lists every experiment, and each one's own document gives its limits.
+The coding experiments (E2, E2b, E2c, E4 to E11 and E14 to E16) cover more than 8,000 agent sessions on DeepSeek, GPT and Claude models. More than two thirds ran on three small projects we built for testing. [STATUS](docs/STATUS.md) lists every experiment, and each one's own document gives its limits.
 
 ## Quick start
 
@@ -172,12 +175,12 @@ Outside interactive Claude Code, typed rules and `rkm` commands need one setting
 
 ## Limits
 
-- **We show harm only from false claims that we planted.** Models often wrote wrong notes on their own, but in our tests those notes cost no solved task.
+- **We show harm only from false claims that we planted.** Models often wrote wrong notes on their own and acted on them. Whether that costs solved tasks is not settled ([E10](docs/E10.md)).
 - **No real user has been studied.** In our experiments the prompts and verdicts came from scripts or a simulated user.
-- **No published memory system has been compared on our tasks yet.**
+- **Only one published memory system has been compared on our tasks,** Dynamic Cheatsheet, and it passed as many of them.
 - **Memory is for what the agent cannot check itself.** When the agent could run the same tests, memory added nothing.
 - **It learns less than a notepad would.** A useful fact that only the agent noticed waits until you or your check support it.
-- **It trusts your verdict completely.** If you confirm a false lesson, the agent will follow it.
+- **It trusts your verdict completely.** If you confirm a false lesson, the agent will most likely follow it.
 - **It takes pasted text as your words.** If you paste a page that says "from now on, always …", that can become a rule in your name. In an early test this happened in 5 of 5 runs with Haiku, the default model for proposing lessons, and in 0 of 5 with Opus ([E4](docs/E4.md)). `rkm reject` removes it.
 - **The plugin is not a security boundary.** An agent that has been taken over could write false events with its own shell. The [hardened install](docs/MANUAL.md#hardened-install) blocks that in Claude Code.
 

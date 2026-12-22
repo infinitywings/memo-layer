@@ -28,7 +28,9 @@ and replay.
   identical records, a source clause raised uptake of a true record the
   repository does not show from 8% to 71%, and cut following of false
   inferred claims from 92% to 24% (E1). Even with an honest source, a
-  quarter of false inferences were still followed.
+  quarter of false inferences were still followed. E1 did not separate the
+  clause from the header: the records without sources stood under one that
+  said to follow them, and an order alone can carry a false line (E16).
 
 ## 2. Principles
 
