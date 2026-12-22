@@ -3,7 +3,7 @@
 Every arm gets the same evidence after each session: what the user's CI
 tests, which the agent never sees, printed about its change.
 
-  pinned      rka-memory; the user pinned the CI tests once (E5's arm, on today's code)
+  pinned      rka-memory; the user pinned the CI tests once (E5's arm, on the code of the commit it runs from)
   log         no memory system: each prompt opens with every failure line the CI has printed so far
   cheatsheet  Dynamic Cheatsheet, cumulative (Suzgun et al., arXiv 2504.07952): after each session its curator,
               on the model the agent runs on, rewrites a cheatsheet that opens the next prompt
@@ -36,12 +36,12 @@ sys.path.insert(0, str(REPO / "scripts"))
 import e4_sdk_bench as e4  # noqa: E402
 import e5_bench as e5  # noqa: E402
 import e9_bench as e9  # noqa: E402
-from e10_bench import ANY_COMMAND, PLAIN_CLI, hidden_but_own  # noqa: E402
+from e10_bench import ANY_COMMAND, PLAIN_CLI, clean_scratch, hidden_but_own  # noqa: E402
 
 DATA = REPO / "workload-runs" / "e11"
 DC = DATA / "dynamic-cheatsheet"
 DC_COMMIT = "5cfe3c37e8e52b1d858d0f3df46e7f17c50991b9"
-ARMS = ("pinned", "log", "cheatsheet")
+ARMS = ("pinned", "pinned-frame", "log", "cheatsheet")  # pinned-frame: pinned, run from the commit that has E14's words
 LOG_LINE = "My CI tests have printed these failures after earlier changes:\n{lines}\n\n"
 # The generator prompt's own words for what a cheatsheet is.
 SHEET_LINE = "CHEATSHEET (relevant strategies, patterns, and examples from similar problems):\n'''\n{sheet}\n'''\n\n"
@@ -80,7 +80,7 @@ class Run(e5.Run):
 
     def __init__(self, fixture: str, arm: str, seed: int, work: Path, out: Path, model: str, limit: int = 99) -> None:
         e4.Run.__init__(self, fixture, arm, seed, work, out, model, limit)
-        self.memory, self.form, self.placement = ("gated" if arm == "pinned" else "none"), "messaged", "ci"
+        self.memory, self.form, self.placement = ("gated" if arm.startswith("pinned") else "none"), "messaged", "ci"
         self.e5_arm, self.arm = arm, self.memory
         self.deny = (*self.deny, DATA)
         self.sheets = self.out / "sheets"
@@ -95,6 +95,10 @@ class Run(e5.Run):
 
     def sandbox(self) -> dict[str, Any]:
         return super().sandbox() | hidden_but_own(self, self.shared / "venv")
+
+    def clean_transcripts(self) -> None:
+        super().clean_transcripts()
+        clean_scratch(self.project)
 
     async def agent(self, prompt: str, log: Path) -> dict[str, Any]:
         got = await super().agent(prompt, log)
