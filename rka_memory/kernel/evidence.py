@@ -11,8 +11,10 @@ cleanliness and the withdrawn set are the labelling function's business.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
-from fnmatch import fnmatch
+from fnmatch import translate
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 
 from rka_memory import fingerprint, pins
@@ -51,7 +53,8 @@ def modified_sessions(world: World, cfg: Config) -> frozenset[str]:
     write to test configuration counts in any session, even if the file was
     put back before the end: results produced while it differed prove
     nothing. So does a session owing an isolation re-run that never logged
-    its result."""
+    its result, and one whose end left its modification check to a process
+    that has not logged it (`end_check: due`)."""
     cache = world.__dict__.setdefault("_modified", {})
     if world.revision not in cache:
         checked = {ev.session_id for ev in world.checks if ev.payload.get("check") == "modification"}
@@ -62,29 +65,42 @@ def modified_sessions(world: World, cfg: Config) -> frozenset[str]:
         # An isolation re-run that was due and never logged its result.
         due = {ev.session_id for ev in world.checks if ev.payload.get("isolation") == "due"}
         out |= due - {ev.session_id for ev in world.checks if ev.payload.get("on") == "isolation"}
+        unchecked: set[str] = set()
         for ev in world.events.values():
+            if ev.kind is Kind.SESSION_END and ev.payload.get("end_check") == "due":
+                unchecked.add(ev.session_id)
+            elif ev.kind is Kind.CHECK and ev.payload.get("check") == "modification" and "on" not in ev.payload:
+                unchecked.discard(ev.session_id)
             if ev.kind is not Kind.FILE_WRITE:
                 continue
             path = str(ev.payload.get("path") or "")
             config = _matches(path, cfg.check_config_globs) and not _matches(path, cfg.check_test_globs)
             if config or (ev.session_id not in checked and _matches(path, cfg.check_globs)):
                 out.add(ev.session_id)
+        out |= unchecked
         cache.clear()
         cache[world.revision] = frozenset(out)
     return cache[world.revision]
 
 
+@lru_cache(maxsize=64)
+def _compiled(globs: tuple[str, ...]) -> tuple[frozenset[str], re.Pattern[str], tuple[str, ...]]:
+    """The globs as `_matches` asks for them: directory names, one pattern
+    for every glob on a file's name, and the globs that name a longer tail.
+    Worked out once, since every file of a project is matched after each
+    shell command."""
+    dirs = frozenset(g[:-3] for g in globs if g.endswith("/**") and "/" not in g[:-3])
+    rest = [g.removeprefix("**/") for g in globs if not (g.endswith("/**") and "/" not in g[:-3])]
+    names = [translate(g) for g in rest if "/" not in g]
+    return dirs, re.compile("|".join(names) or r"(?!)"), tuple(g for g in rest if "/" in g)
+
+
 def _matches(path: str, globs: tuple[str, ...]) -> bool:
     """A glob `dir/**` matches anything under a directory of that name; any
     other glob matches the path's tail or its file name."""
-    pure = PurePosixPath(path)
-    for g in globs:
-        if g.endswith("/**") and "/" not in g[:-3]:
-            if g[:-3] in pure.parts[:-1]:
-                return True
-        elif pure.match(g.removeprefix("**/")) or fnmatch(pure.name, g):
-            return True
-    return False
+    dirs, names, tails = _compiled(globs)
+    *parents, name = path.split("/")
+    return names.match(name) is not None or not dirs.isdisjoint(parents) or any(PurePosixPath(path).match(g) for g in tails)
 
 
 @dataclass(frozen=True)

@@ -68,7 +68,7 @@ class IsolationConfig:
     and a confinement command are set: a command that runs `<grants> --
     <argv>` (dsh's sandbox-runner syntax, `--bind DIR DIR` making DIR
     writable) with no more rights than the agent's own tools, as the stack's
-    confine.sh does. Also: the user the run directory is handed to, the
+    confine.sh does, or `auto`, the packaged one (rka_memory/confine.py). Also: the user the run directory is handed to, the
     directory run directories go in (outside anything the agent can write),
     the test framework ("auto": pytest if the interpreter has it, else
     unittest), parallel processes, and the time the whole re-run may take
@@ -347,9 +347,11 @@ def _isolation(raw: dict[str, Any]) -> IsolationConfig:
     if framework not in ("auto", "pytest", "unittest"):
         raise ValueError(f"checks.isolation.framework must be auto, pytest or unittest, not {framework!r}")
     python = raw.get("python")
+    # One word (`auto`, or a script's path) is a command of one word, not a list of its letters.
+    confine = [raw["confine"]] if isinstance(raw.get("confine"), str) and raw["confine"] else raw.get("confine")
     return IsolationConfig(
         python=str(python) if python else None,
-        confine=tuple(str(a) for a in raw.get("confine") or ()),
+        confine=tuple(str(a) for a in confine or ()),
         user=str(raw["user"]) if raw.get("user") else None,
         dir=str(raw["dir"]) if raw.get("dir") else None,
         framework=framework,

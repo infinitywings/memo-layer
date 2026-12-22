@@ -50,7 +50,7 @@ These run in a terminal. The first three refuse to run without one, so an agent'
 | `rka-memory confirm <id>`, `rka-memory reject <id> "<reason>"` | The same verdicts from a terminal. Put the reason in quotes |
 | `rka-memory rkm ...` | Any of the typed commands above |
 | `rka-memory tests pin [paths]` | Marks tests you wrote as your check |
-| `rka-memory tests status` | Shows the pin, and files that differ from it |
+| `rka-memory tests status` | Shows the pin, files that differ from it, and how the last check ended |
 | `rka-memory status` | Every record and its level |
 | `rka-memory explain <id>` | A record's evidence, level history, relations and deliveries |
 | `rka-memory packet --cwd .` | What a session here would start with |
@@ -67,34 +67,27 @@ A pin tells rka-memory which tests are yours:
 rka-memory tests pin tests/
 ```
 
-At the end of each session it copies the project, puts your pinned version of the tests back over whatever the agent left, and runs them with pytest. The first failure gives the next session a report of which tests failed. The same failure in a second session becomes a validated record.
+When a session ends, a background process copies the project, puts your pinned version of the tests back over whatever the agent left, and runs them with pytest. It is a pass only when pytest reports that every test it took from your files ran and none failed. A skip in a pinned file is not a failure. A skip raised by code you did not pin leaves the check without a result, because the agent's code could excuse itself that way: keep a helper that skips tests under `tests/` and pin again. `rka-memory tests status` says how the last check ended and why. A new session in the same project waits up to 10 seconds for a check that is still running, then starts without its result. The first failure gives the next session a report of which tests failed. The same failure in a second session becomes a validated record.
 
 **Set a Python interpreter and a sandbox before you pin.** The tests run code the agent wrote, so without both keys the check does not run and each session logs it as `not configured`. No lesson goes on trial then either: a trial needs a check that can run in the lesson's own project.
+
+`rka-memory tests pin` prints these lines when they are missing, `rka-memory tests status` says whether the check can run, and `doctor` says it in one line:
 
 ```yaml
 # ~/.rka-memory/config.yaml
 checks:
   isolation:
-    python: /path/to/python          # an interpreter that has pytest and your project's dependencies
-    confine: [/path/to/confine.sh]   # runs `<grants> -- <command>` with no more rights than the agent's tools
+    python: /path/to/python   # an interpreter that has pytest and your project's dependencies
+    confine: auto
 ```
 
-The repository has two such scripts, and neither is general:
+`confine: auto` uses bubblewrap on Linux (install the `bubblewrap` package) and `sandbox-exec` on macOS. The tests get no network, write only in the copy, and cannot read your log or your home directory, apart from the project and the interpreter. The agent can change an environment inside the project, such as `.venv`, and your tests then run with what it left there; one outside the project is the safer choice. On Linux they also get an empty `/tmp` and `/run`. On macOS, services and files of other programs outside your home directory stay in reach. A test that needs a network, a database or a tool in your home directory fails there; for that, give a command of your own, which must run `<grants> -- <command>` with no more rights than the agent's tools.
 
-- `docker/dsh/confine.sh` works only inside the dsh image. The `make up` stack sets both keys for you. `scripts/dsh-docker` uses your own `config.yaml` and does not.
-- `scripts/e4_confine.sh` uses macOS `sandbox-exec`. It was written for the experiments.
+`docker/dsh/confine.sh` is such a command, for the dsh image only. The `make up` stack sets both keys for you. `scripts/dsh-docker` uses your own `config.yaml` and does not.
 
-There is no ready-made script for a Linux host yet.
+**What the check does not prove.** Your tests run in the same process as the agent's code. Code that is written to deceive the runner can still pass, for example by replacing pytest's functions or by returning an object that equals everything.
 
-**Claude Code also needs more time at session end.** It cancels session-end hooks after about 1.5 seconds, and the tests run inside that hook. Start it with a longer limit, or the check is cut off and nothing is reported. This needs Claude Code 2.1.268 or later:
-
-```bash
-CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS=90000 claude
-```
-
-An application on the Claude Agent SDK meets the same limit. In our experiments the harness ended each session itself ([E4](E4.md)).
-
-If your check is not pytest, set `checks.outcome.command` to a command of your own, written as a list. It runs in the same sandbox, so it needs both keys above too. Exit code 0 is a pass. List the sentences it may print in your name under `checks.outcome.messages`.
+If your check is not pytest, set `checks.outcome.command` to a command of your own, written as a list. It runs in the same sandbox, so it needs both keys above too. Exit code 0 is a pass, whatever ran. List the sentences it may print in your name under `checks.outcome.messages`.
 
 ```yaml
 checks:
@@ -153,7 +146,7 @@ Each mining run covers the events no earlier run covered. A resumed session has 
 
 **When an unproven record may go on trial.** `gate.k`, `gate.min_sessions` and `weights` decide that. They do not validate anything under the default rule, `gate.validation: attested`.
 
-**For tests and containers.** `hooks.background: inline` mines before the session-end hook returns, where the default starts a separate process. `RKA_MEMORY_DIR` moves the log and the config with it, to `config.yaml` in that directory. `RKA_MEMORY_CONFIG` names a config somewhere else. `RKA_MEMORY_CLOCK_FILE` or `RKA_MEMORY_NOW` simulates time.
+**For tests and containers.** `hooks.background: inline` checks and mines before the session-end hook returns, where the default starts a separate process, which a container takes with it when it stops. `RKA_MEMORY_DIR` moves the log and the config with it, to `config.yaml` in that directory. `RKA_MEMORY_CONFIG` names a config somewhere else. `RKA_MEMORY_CLOCK_FILE` or `RKA_MEMORY_NOW` simulates time.
 
 ## Hardened install
 

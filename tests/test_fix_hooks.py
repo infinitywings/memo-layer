@@ -367,7 +367,7 @@ def test_a_miner_that_says_to_log_in_is_told_and_shown_without_its_words(fire, l
     fire("SessionStart", source="startup")
     fire("UserPromptSubmit", prompt="fix the parser", prompt_id="p1")
     fire("SessionEnd", reason="exit")
-    assert cli.main(["mine", "s1"]) == 0
+    assert cli.main(["mine", "s1"]) == 1
     capsys.readouterr()
     said = fire("SessionStart", "s2", source="startup")["systemMessage"]
     assert "the miner failed (it says to log in)" in said and "CANARY" not in said
@@ -376,7 +376,7 @@ def test_a_miner_that_says_to_log_in_is_told_and_shown_without_its_words(fire, l
     [line] = [line for line in report() if line.startswith("miner: ")]
     assert line.startswith("miner: auto -> claude_cli; last run ") and line.endswith("failed: it says to log in")
     # A run that works ends it; one that asked no model does not.
-    assert cli.main(["mine", "nobody"]) == 0
+    assert cli.main(["mine", "nobody"]) == 1
     assert health.miner_last(config_mod.load())[1] == "it says to log in"
     (tools / "claude").write_text('#!/bin/sh\ncat >/dev/null\necho \'{"result": "{\\"candidates\\": [], \\"rules\\": []}"}\'\n')
     assert cli.main(["mine", "s1"]) == 0
@@ -386,7 +386,7 @@ def test_a_miner_that_says_to_log_in_is_told_and_shown_without_its_words(fire, l
     (tools / "claude").write_text('#!/bin/sh\ncat >/dev/null\necho \'{"result": "CANARY I cannot help with that."}\'\n')
     capsys.readouterr()
     fire("UserPromptSubmit", prompt="and the lexer", prompt_id="p2")
-    assert cli.main(["mine", "s1"]) == 0
+    assert cli.main(["mine", "s1"]) == 1
     assert "the miner failed (its answer could not be read)" in health.notice(ledger_dir, config_mod.load(), now=at(4))
     assert any(line.startswith("miner: ") and line.endswith("failed: its answer could not be read") for line in report())
 

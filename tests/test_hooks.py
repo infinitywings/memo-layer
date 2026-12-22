@@ -20,8 +20,17 @@ def sha(text: str) -> str:
 
 @pytest.fixture
 def spawned(monkeypatch):
+    """The commands handed to the detached process. The first, the check an
+    ended session owes, runs here at once, as the process would run it."""
     calls = []
-    monkeypatch.setattr(hooks, "spawn", lambda commands, log_path: calls.append(commands))
+
+    def run(commands, log_path):
+        calls.append(commands)
+        for command in commands:
+            if "finish" in command:
+                hooks.finish_session(hooks.Memory.open(), command[-1])
+
+    monkeypatch.setattr(hooks, "spawn", run)
     return calls
 
 
@@ -155,8 +164,9 @@ def test_week1_session_replays_from_ledger_and_next_session_sees_edit_and_undo(
         ("exit_code", "tool"),
         ("test_result", "tool"),
         ("file_snapshot", "tool"),
-        ("check", "runner"),
+        # The end is logged before anything slow; the detached process adds the rest.
         ("session_end", "runner"),
+        ("check", "runner"),
     ]
     (modified,) = [e for e in replayed if e.kind is Kind.CHECK]
     assert modified.payload["check"] == "modification"
@@ -180,7 +190,7 @@ def test_week1_session_replays_from_ledger_and_next_session_sees_edit_and_undo(
     ]
     outcomes = [(e.kind.value, e.payload.get("code", e.payload.get("passed"))) for e in replayed if e.kind in (Kind.EXIT_CODE, Kind.TEST_RESULT)]
     assert outcomes == [("exit_code", 0), ("test_result", True), ("exit_code", 2), ("test_result", False)]
-    assert dict(replayed[-1].payload) == {
+    assert dict(replayed[-2].payload) == {
         "reason": "other",
         "tokens_total": 45,
         "tokens_before_first_write": 15,
@@ -189,8 +199,11 @@ def test_week1_session_replays_from_ledger_and_next_session_sees_edit_and_undo(
         "tokens_cache_read": 3,
         "tokens_cache_write": 2,
         "tokens_output": 9,
+        "end_check": "due",
     }
-    assert spawned == [[[sys.executable, "-I", "-m", "rka_memory.cli", "mine", "sess-a"]]]
+    cli = [sys.executable, "-I", "-m", "rka_memory.cli"]
+    assert spawned == [[[*cli, "finish", spawned[0][0][-1]], [*cli, "mine", "sess-a"]]]
+    assert spawned[0][0][-1].endswith("-sess-a")
 
     new_file.write_text("x = 1\ny = 2\n")
     old_file.write_text("a = 1\n")
@@ -263,7 +276,7 @@ def test_session_end_also_syncs_when_a_core_project_is_configured(memory, proj, 
     user_config(core={"project_id": "prj_x"})
     fire(capsys, "SessionEnd", {**base("s", proj, tmp_path), "reason": "logout"})
     cli = [sys.executable, "-I", "-m", "rka_memory.cli"]
-    assert spawned == [[[*cli, "mine", "s"], [*cli, "sync"]]]
+    assert spawned == [[[*cli, "finish", spawned[0][0][-1]], [*cli, "mine", "s"], [*cli, "sync"]]]
     end = [e for e in memory.ledger.read() if e.kind is Kind.SESSION_END]
     assert [dict(e.payload) for e in end] == [
         {
@@ -717,10 +730,11 @@ OPS_CHECK = "import sys, calc\nok = 'mean' in getattr(calc, 'OPERATIONS', {})\np
 
 
 def test_the_outcome_check_runs_at_session_end_before_the_session_ends(memory, proj, tmp_path, spawned, capsys, user_config):
+    # Without a background process the check runs inside the hook; with one, tests/test_fix_check.py.
     from rka_memory.domain import Actor as A
     from rka_memory.domain import Kind as K
 
-    settings = _isolation_config(tmp_path)
+    settings = {**_isolation_config(tmp_path), "hooks": {"background": "off"}}
     settings["checks"]["outcome"] = {"command": ["{python}", "-c", OPS_CHECK]}
     user_config(**settings)
     (proj / "calc.py").write_text("def mean(values):\n    return sum(values) / len(values)\n")

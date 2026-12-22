@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import fcntl
 import hashlib
 import io
 import json
@@ -21,7 +22,7 @@ import sys
 import tempfile
 import time
 import traceback
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -141,6 +142,7 @@ def _spawn_catchup(memory: Memory, world: World, session_id: str) -> None:
     quiet for a miner timeout: a session still running, or still being mined
     by its own SessionEnd, must not be mined twice."""
     quiet_since = clock_now() - timedelta(seconds=memory.cfg.miner_timeout_seconds)
+    finishing = {work.session_id for work in _endings(memory) if work.busy()}
     due = [
         s
         for s in world.sessions.values()
@@ -148,6 +150,7 @@ def _spawn_catchup(memory: Memory, world: World, session_id: str) -> None:
         and s.id != session_id
         and world.to_mine(s.id)
         and parse_ts(s.events[-1].ts) <= quiet_since
+        and s.id not in finishing
     ]
     due.sort(key=lambda s: world.position[s.started.id], reverse=True)
     if due:
@@ -156,6 +159,7 @@ def _spawn_catchup(memory: Memory, world: World, session_id: str) -> None:
 
 def on_session_start(memory: Memory, payload: Mapping[str, Any]) -> Output:
     sid = adapter.session_id(payload)
+    _await_checks(memory, payload)
     world = memory.world()
     known = world.sessions.get(sid)
     if known is not None and known.started is not None:
@@ -205,45 +209,55 @@ def _start_checks(memory: Memory, session_id: str, state: State) -> None:
     memory.append(*runner_checks.citation_events(cited, state, session_id))
 
 
-def _last_test_passed(memory: Memory, session_id: str) -> bool:
-    results = [e for e in memory.world().session(session_id).events if e.kind is Kind.TEST_RESULT]
+def _last_test_passed(world: World, session_id: str) -> bool:
+    results = [e for e in world.session(session_id).events if e.kind is Kind.TEST_RESULT]
     return bool(results) and results[-1].payload.get("passed") is True
 
 
-def _end_check(memory: Memory, session_id: str) -> Event | None:
+def _end_check(memory: Memory, session_id: str, before: Any) -> Event | None:
     """The session's tests against how they stood at its start, marked as
     owing an isolation re-run if it only added tests and its last test run
     passed (rule 2): a new test can make another pass by changing shared
-    state."""
-    before = _read_json(_snapshot_file(memory, session_id))
-    state = memory.session_state(session_id)
+    state. `before` is the start's snapshot."""
+    world = memory.world()
+    state = memory.session_state(session_id, world)
     if not isinstance(before, dict) or not state.project:
         return None
     after = runner_checks.snapshot(Path(state.project), memory.cfg)
     changed, added = runner_checks.changes(before, after)
-    due = not changed and bool(added) and _last_test_passed(memory, session_id)
+    due = not changed and bool(added) and _last_test_passed(world, session_id)
     return runner_checks.modification_event(before, after, session_id, state, isolation_due=due)
 
 
-def _isolation_check(memory: Memory, session_id: str, end: Event) -> Event:
+def _isolation_check(memory: Memory, session_id: str, end: Event, still_its: Callable[[], bool] | None = None) -> Event:
     state = memory.session_state(session_id)
     return runner_checks.isolation_event(
-        Path(state.project or "."), memory.cfg, session_id, state, end.payload["added"], derived_id("ev", "isolation", session_id)
+        Path(state.project or "."), memory.cfg, session_id, state, end.payload["added"], derived_id("ev", "isolation", session_id),
+        still_its,
     )
 
 
-def _outcome_check(memory: Memory, session_id: str) -> list[Event]:
+def _due(session_id: str, state: State) -> Event:
+    return Event.new(Kind.CHECK, Actor.RUNNER, session_id, {"check": "outcome", "status": "due"}, state_hash=state.hash())
+
+
+def _outcome_check(
+    memory: Memory, session_id: str, marked: bool = False, still_its: Callable[[], bool] | None = None
+) -> list[Event]:
     """The user's outcome check (DESIGN_V2 5.3), after the agent's last
-    action and before the session ends, so the miner sees what it printed.
-    Its due mark goes into the log first: a hook killed during the check
-    leaves the session owing a result, which counts against promotion."""
-    state = memory.session_state(session_id)
-    pinned = memory.world().pins.get(state.project or "")
+    action and before the session is mined, so the miner sees what it
+    printed. Its due mark goes into the log first, unless it is there
+    already (`marked`): a process killed during the check leaves the session
+    owing a result, which counts against promotion."""
+    world = memory.world()
+    state = memory.session_state(session_id, world)
+    pinned = world.pins.get(state.project or "")
     if not state.project or not (memory.cfg.outcome.command or pinned):
         return []
-    memory.append(Event.new(Kind.CHECK, Actor.RUNNER, session_id, {"check": "outcome", "status": "due"}, state_hash=state.hash()))
+    if not marked:
+        memory.append(_due(session_id, state))
     pin = dict(pinned.payload) if pinned else None
-    return runner_checks.outcome_events(Path(state.project), memory.cfg, session_id, state, pin=pin)
+    return runner_checks.outcome_events(Path(state.project), memory.cfg, session_id, state, pin=pin, still_its=still_its)
 
 
 def _check_words(printed: Event, cfg: Any) -> list[str]:
@@ -709,7 +723,10 @@ def on_session_end(memory: Memory, payload: Mapping[str, Any]) -> Output:
     usage = adapter.reported_usage(payload) or adapter.transcript_usage(
         adapter.read_transcript(payload.get("transcript_path"))
     )
-    end = _end_check(memory, sid)
+    if memory.cfg.hooks_background == "spawn":
+        _end_and_hand_over(memory, sid, adapter.session_end_event(payload, usage))
+        return None
+    end = _end_check(memory, sid, _read_json(_snapshot_file(memory, sid)))
     # The end check goes into the log before the re-run starts, so a hook
     # killed during the re-run leaves the session marked as owing one.
     with memory.ledger.exclusive("tracked", needed=False):
@@ -719,14 +736,190 @@ def on_session_end(memory: Memory, payload: Mapping[str, Any]) -> Output:
     outcome = _outcome_check(memory, sid)
     memory.append(*outcome, *_check_record(memory, sid, outcome), *_setup_record(memory, sid), adapter.session_end_event(payload, usage))
     shutil.rmtree(_pending(memory, sid), ignore_errors=True)
-    sync = memory.cfg.sync_on_session_end and bool(memory.cfg.core_project_id)
-    if memory.cfg.hooks_background == "spawn":
-        commands = [_cli("mine", sid)] + ([_cli("sync")] if sync else [])
-        spawn(commands, memory.cfg.ledger_dir / "background.log")
-    elif memory.cfg.hooks_background == "inline":
-        _mine_inline(memory, sid, sync)
+    if memory.cfg.hooks_background == "inline":
+        _mine_inline(memory, sid, _syncs(memory))
     _keep_notepad(memory, sid)
     return None
+
+
+def _syncs(memory: Memory) -> bool:
+    return memory.cfg.sync_on_session_end and bool(memory.cfg.core_project_id)
+
+
+# How long a session's start waits for the check of the session before it in
+# the same project, and how long a detached process may take to start.
+START_WAIT_SECONDS = 10.0
+SPAWN_GRACE_SECONDS = 5.0
+
+
+@dataclass(frozen=True)
+class _Ending:
+    """An ended session whose check a detached process owes: the session's
+    pending directory, moved out of the way so that a resumed session starts
+    its own. The process holds `_lock` for as long as it lives, so a killed
+    one is told from one at work, and removes the directory when it is done.
+    `_free` appears before that, once a session that starts in the project
+    has nothing more to wait for."""
+
+    path: Path
+    session_id: str
+    project: str | None
+    end_id: str
+    due_id: str | None
+
+    @classmethod
+    def read(cls, path: Path) -> _Ending | None:
+        raw = _read_json(path / "_ending.json")
+        return cls(path, raw["session_id"], raw["project"], raw["end_id"], raw["due_id"]) if isinstance(raw, dict) else None
+
+    def busy(self) -> bool:
+        try:
+            with open(self.path / "_lock") as fh:
+                fcntl.flock(fh, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return True
+        except OSError:
+            pass
+        return self.path.is_dir() and self.age() < SPAWN_GRACE_SECONDS
+
+    def awaited(self) -> bool:
+        return not (self.path / "_free").exists() and self.busy()
+
+    def let_go(self) -> None:
+        (self.path / "_free").touch()
+
+    def age(self) -> float:
+        return time.time() - int(self.path.name.partition("-")[0]) / 1e9
+
+
+def _endings_dir(memory: Memory) -> Path:
+    return memory.cfg.ledger_dir / "ending"
+
+
+def _endings(memory: Memory) -> list[_Ending]:
+    """The sessions still being finished, in the order they ended."""
+    folder = _endings_dir(memory)
+    found = [_Ending.read(p) for p in sorted(folder.iterdir())] if folder.is_dir() else []
+    return [e for e in found if e is not None]
+
+
+def _wait_for(endings: list[_Ending], seconds: float) -> None:
+    until = time.monotonic() + seconds
+    while any(e.awaited() for e in endings) and time.monotonic() < until:
+        time.sleep(0.05)
+
+
+def _await_checks(memory: Memory, payload: Mapping[str, Any]) -> None:
+    """A session that starts while the check of the one before it still runs
+    in the same project waits a moment for it: the packet should know the
+    verdict, and the check needs its copy of the project before anything here
+    changes it. When the check takes longer the session starts without its
+    verdict, which is logged under the session it judges."""
+    endings = _endings(memory)
+    if not endings:
+        return
+    project = str(state_mod.project_root(Path(payload.get("cwd") or os.getcwd())))
+    _wait_for([e for e in endings if e.project == project], START_WAIT_SECONDS)
+    for e in endings:
+        if e.age() > runner_checks.STALE_SECONDS and not e.busy():  # its process was killed, and the check stays due
+            shutil.rmtree(e.path, ignore_errors=True)
+
+
+def _has_pin(memory: Memory, project: str) -> bool:
+    """The user pinned tests in the project. Read from the one kind of line
+    that says so: replaying a long log takes longer than a session-end hook may."""
+    with contextlib.suppress(FileNotFoundError), open(memory.ledger.path, "rb") as fh:
+        for line in fh:
+            if b'"tests_pinned"' in line:
+                with contextlib.suppress(ValueError, KeyError, TypeError, AttributeError):
+                    ev = Event.from_json(json.loads(line))
+                    if ev.kind is Kind.TESTS_PINNED and ev.payload.get("project") == project:
+                        return True
+    return False
+
+
+def _end_and_hand_over(memory: Memory, session_id: str, ended: Event) -> None:
+    """Session end where the hook may not take long: Claude Code cancels one
+    after about 1.5 seconds. The end goes into the log first, with the marks
+    of the checks it owes, so a hook cancelled at any point after leaves a
+    session that ended and owes them, which counts against it. What the
+    agent's last commands left behind is hashed next, before the user can
+    edit it. The rest is for a detached process (`finish_session`), which
+    mines after it."""
+    pending = _pending(memory, session_id)
+    cached = _read_json(_state_file(memory, session_id))
+    state = State.from_json(cached) if isinstance(cached, dict) else State()
+    if state.project and (pending / "_checks.json").is_file():
+        ended = replace(ended, payload={**ended.payload, "end_check": "due"})
+    owed = [_due(session_id, state)] if state.project and (memory.cfg.outcome.command or _has_pin(memory, state.project)) else []
+    memory.append(*owed, ended)
+    with memory.ledger.exclusive("tracked"):
+        memory.append(*_late_writes(memory, session_id))
+    due_id = owed[0].id if owed else None
+    _write_json(pending / "_ending.json", {"session_id": session_id, "project": state.project, "end_id": ended.id, "due_id": due_id})
+    work = _endings_dir(memory) / f"{time.time_ns()}-{_safe(session_id)}"
+    work.parent.mkdir(parents=True, exist_ok=True)
+    os.rename(pending, work)
+    commands = [_cli("finish", work.name), _cli("mine", session_id)] + ([_cli("sync")] if _syncs(memory) else [])
+    spawn(commands, memory.cfg.ledger_dir / "background.log")
+
+
+def finish_session(memory: Memory, name: str) -> None:
+    """What a session's end left to the detached process: the session's tests
+    against its start, the user's check and the records it makes, the
+    notepad, and the isolation re-run. The check goes first of the slow ones,
+    because the next session's packet wants its verdict and because it needs
+    its copy of the project while the project is still as the session left it.
+    A copy made after another session started in the project judges nothing.
+    The re-run goes last, and once it has a copy of its own the next session
+    need not wait for it."""
+    ending = _Ending.read(_endings_dir(memory) / _safe(name))
+    if ending is None:
+        return
+    sid = ending.session_id
+    with open(ending.path / "_lock", "w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            end = _end_check(memory, sid, _read_json(ending.path / "_checks.json"))
+            memory.append(*([end] if end else []))
+
+            def still_its() -> bool:
+                return not _started_since(memory, ending)
+
+            outcome = _outcome_check(memory, sid, ending.due_id is not None, still_its)
+            # Verdicts are logged in the order the sessions ended: the project's latest check is its last session's.
+            earlier = [e for e in _endings(memory) if e.path.name < ending.path.name and e.project == ending.project]
+            _wait_for(earlier, memory.cfg.outcome.budget_seconds + memory.cfg.isolation.budget_seconds + 60)
+            if not _ended_again(memory, ending):
+                memory.append(*outcome, *_check_record(memory, sid, outcome), *_setup_record(memory, sid))
+            _keep_notepad(memory, sid)
+
+            def copied() -> bool:
+                mine = still_its()
+                ending.let_go()
+                return mine
+
+            if end and end.payload.get("isolation") == "due":
+                memory.append(_isolation_check(memory, sid, end, copied))
+        finally:
+            shutil.rmtree(ending.path, ignore_errors=True)
+
+
+def _started_since(memory: Memory, ending: _Ending) -> bool:
+    """A session, this one resumed or another, has started in the project since this one ended."""
+    world = memory.world()
+    return any(
+        ev.kind is Kind.SESSION_START and world.before(ending.end_id, ev.id) and State.from_json(ev.payload.get("state")).project == ending.project
+        for ev in world.events.values()
+    )
+
+
+def _ended_again(memory: Memory, ending: _Ending) -> bool:
+    """The session was resumed and has ended once more: the later end owes a
+    check of its own, and an answer to this one would settle that debt."""
+    world = memory.world()
+    ended = world.session(ending.session_id).ended
+    return ended is not None and world.before(ending.end_id, ended.id)
 
 
 def _keep_notepad(memory: Memory, session_id: str) -> None:

@@ -363,8 +363,9 @@ def status(world: World, cfg: Config, state: State) -> tuple[str, ...]:
     runner's own check (docs/E8.md)."""
     pin = world.pins.get(state.project or "")
     last = next((c for c in reversed(world.checks)
-                 if c.payload.get("check") == "outcome" and "passed" in c.payload and world.state_of(c).project == state.project), None)
-    if pin is None or last is None or last.payload["passed"] or not last.payload.get("pin"):
+                 if c.payload.get("check") == "outcome" and world.state_of(c).project == state.project), None)
+    # One that is due and has not reported says nothing, and neither does the one before it.
+    if pin is None or last is None or last.payload.get("passed") is not False or not last.payload.get("pin"):
         return ()
     ran = [p for p in world.pin_history.get(state.project or "", ()) if world.before(p.id, last.id)]
     result = next((e for e in world.session(last.session_id).events
