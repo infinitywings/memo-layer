@@ -10,7 +10,10 @@ import hashlib
 import json
 import random
 import shlex
+import subprocess
+import sys
 from collections import Counter
+from fractions import Fraction
 from itertools import combinations
 from pathlib import Path
 
@@ -20,6 +23,7 @@ import yaml
 from ledger_builder import Ledger, attested, cfg
 from random_logs import ABOUT, MESSAGE, damaged, lines_of, random_log
 from rka_memory import anchors, fingerprint, service
+from rka_memory import config as config_mod
 from rka_memory.domain import Actor, Event, Integrity, Kind, RecordKind, State, collapse, derived_id, integrity
 from rka_memory.kernel import evidence, influence, taint, trials, views
 from rka_memory.kernel.labels import label
@@ -178,6 +182,20 @@ def test_a_second_label_only_follows_what_bears_on_one(session, work):
     assert label(memory.world(), memory.cfg, now).by_id == first.by_id
     memory.append(Event.new(Kind.USER_REJECT, Actor.USER, "cli", {"record_id": "r1"}))
     assert memory.labels(now=now).by_id["r1"].withdrawn
+
+
+def test_a_hook_loads_no_http_client_and_no_miner():
+    code = "import sys; from rka_memory.ledger import hooks; print({'httpx', 'rka_memory.miner.miner', 'mcp'} & set(sys.modules))"
+    assert subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout.strip() == "set()"
+
+
+def test_the_config_reads_as_before():
+    assert config_mod._shipped() == yaml.safe_load(config_mod.DEFAULT_PATH.read_text())
+    for value in (1, 0, 0.1, 1e300, "1/3", "22/7", " 1/3 ", "0.5", "123456789123456789/987654321"):
+        assert config_mod._number(value) == float(Fraction(str(value)))
+    for value in (True, None, "x", float("inf"), "1/x"):
+        with pytest.raises(ValueError):
+            config_mod._number(value)
 
 
 # 2. The log as one process has read it, and as it is.

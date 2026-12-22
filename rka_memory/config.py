@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
+import math
 import os
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
-from fractions import Fraction
 from pathlib import Path
 from typing import Any
 
@@ -227,11 +227,22 @@ def _flag(value: Any, key: str) -> bool:
 
 def _number(value: Any) -> float:
     """Accept 1, 0.5 or an exact fraction such as "1/3"."""
+    if type(value) is int or type(value) is float and math.isfinite(value):
+        return float(value)
+    if isinstance(value, str) and (parts := re.fullmatch(r"([0-9]+)/([0-9]*[1-9][0-9]*)", value)):
+        return int(parts[1]) / int(parts[2])
+    from fractions import Fraction  # seldom needed, and every hook reads the config
+
     return float(Fraction(str(value)))
 
 
+def _shipped() -> dict[str, Any]:
+    """The default config, by libyaml where it is there: every hook reads it."""
+    return yaml.load(DEFAULT_PATH.read_text(), Loader=getattr(yaml, "CSafeLoader", yaml.SafeLoader))
+
+
 def load(path: Path | None = None, overrides: dict[str, Any] | None = None) -> Config:
-    raw = yaml.safe_load(DEFAULT_PATH.read_text())
+    raw = _shipped()
     user_path = path or user_config_path()
     if user_path.exists():
         raw = merge(raw, yaml.safe_load(user_path.read_text()) or {})
@@ -258,7 +269,7 @@ def load_tolerant(path: Path | None = None) -> Config:
     except Exception:  # whatever is wrong with the file, read what can be read
         pass
     user, mistakes, author = _sections(path or user_config_path())
-    default = yaml.safe_load(DEFAULT_PATH.read_text())
+    default = _shipped()
     good = default
     for key, value in _leaves(user, default):
         tried = merge(good, _nested(key, value))

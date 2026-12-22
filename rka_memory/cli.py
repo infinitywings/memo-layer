@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import json
 import re
 import sys
@@ -48,7 +49,11 @@ def cmd_hook(args) -> int:
     from rka_memory.ledger import hooks
 
     # JSON is UTF-8 whatever the locale says, and one bad byte must not cost the call.
-    return hooks.main(args.event, sys.stdin.buffer.read().decode("utf-8", errors="replace"), agent=args.agent)
+    status = hooks.main(args.event, sys.stdin.buffer.read().decode("utf-8", errors="replace"), agent=args.agent)
+    # The process ends here. Without this Python first takes apart, object by
+    # object, the log the hook read.
+    gc.freeze()
+    return status
 
 
 def cmd_finish(args) -> int:
