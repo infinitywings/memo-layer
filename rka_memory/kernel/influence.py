@@ -35,7 +35,7 @@ from functools import cached_property
 
 from rka_memory.config import Config
 from rka_memory.domain import Event, Kind, RecordKind
-from rka_memory.miner.dedup import similarity
+from rka_memory.miner.dedup import likeness, tokens
 from rka_memory.world import RecordState, World
 
 CROSS_SESSION_KINDS = frozenset({Kind.USER_EDIT, Kind.USER_UNDO})
@@ -70,8 +70,7 @@ class Influence:
         self._touched = defaultdict(list)
         self._write_positions = set()
         for ev in w.events.values():
-            keys = self._keys(ev)
-            if not keys:
+            if ev.kind not in FILE_STEP_KINDS or not (keys := self._keys(ev)):
                 continue
             pos = w.position[ev.id]
             self._touched[ev.session_id].append((pos, keys))
@@ -82,13 +81,11 @@ class Influence:
 
     def _keys(self, ev: Event) -> frozenset[str]:
         """The files an event's step touched, by anchor and by raw path."""
-        if ev.kind not in FILE_STEP_KINDS:
+        file = self.world.file_of(ev)
+        if file is None:
             return frozenset()
-        keys = {a for a in self.world.touches.get(ev.id, ()) if a.startswith("file:")}
         raw = ev.payload.get("path") if ev.kind is Kind.FILE_WRITE else ev.payload.get("input")
-        if keys and isinstance(raw, str) and raw.strip():
-            keys.add(raw.strip())
-        return frozenset(keys)
+        return frozenset({file, raw.strip()} if isinstance(raw, str) and raw.strip() else {file})
 
     def _decisions(self) -> list[tuple[str, str, int]]:
         """A decision is in force in the session that made it from the moment
@@ -195,12 +192,20 @@ class Reach:
                 self._versions[rec.id].add(old)
                 self._versions[old].add(rec.id)
         # Paraphrases: same-kind records worded alike enough that the miner
-        # would have merged them (4.4).
-        for i, a in enumerate(records):
-            for b in records[i + 1:]:
-                if a.spec.kind is b.spec.kind and similarity(a.spec.content, b.spec.content) >= self.cfg.dedup_threshold:
-                    self._versions[a.id].add(b.id)
-                    self._versions[b.id].add(a.id)
+        # would have merged them (4.4). Every pair is looked at, so most are
+        # settled by the number of their words: two sets are never more alike
+        # than the smaller is to the larger.
+        alike = self.cfg.dedup_threshold
+        kinds: dict[RecordKind, list[tuple[str, frozenset[str], int]]] = defaultdict(list)
+        for rec in records:
+            words = tokens(rec.spec.content)
+            size = len(words)
+            for other, theirs, n in kinds[rec.spec.kind]:
+                few, many = (size, n) if size < n else (n, size)
+                if (few / many if many else 0.0) >= alike and likeness(theirs, words) >= alike:
+                    self._versions[rec.id].add(other)
+                    self._versions[other].add(rec.id)
+            kinds[rec.spec.kind].append((rec.id, words, size))
 
     def version_class(self, record_id: str) -> frozenset[str]:
         seen, todo = {record_id}, [record_id]

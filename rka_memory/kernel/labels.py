@@ -227,7 +227,12 @@ def _touches(rec: RecordState, world: World) -> list[tuple[int, datetime]]:
     events = [rec.proposed] + [
         world.events[link.via] for link in rec.links if link.polarity is Polarity.SUPPORT and link.via in world.events
     ]
-    events += [d.event for d in world.deliveries if rec.id in d.record_ids and d.channel not in ("hints", "mcp")]
+    by_record = world.memo("driven deliveries")
+    if not by_record:
+        for d in world.deliveries:
+            for rid in set(d.record_ids) if d.channel not in ("hints", "mcp") else ():
+                by_record.setdefault(rid, []).append(d.event)
+    events += by_record.get(rec.id, [])
     return sorted((world.position[e.id], parse_ts(e.ts)) for e in events)
 
 
@@ -350,6 +355,18 @@ def _withhold_pending_restrictions(world: World, labels: Labels, held: dict[str,
         labels.by_id[target] = replace(labels.by_id[target], withheld_by=tuple(sorted(by)))
 
 
+def _suspect(world: World, cfg: Config, influence: Influence, withdrawn: frozenset[str]) -> frozenset[str]:
+    """Trial sessions whose outcome counts against promotion: those that
+    changed their own tests, or had a withdrawn record in context. The same
+    for every record on trial."""
+    memo = world.memo("suspect", cfg)
+    if withdrawn not in memo:
+        memo[withdrawn] = modified_sessions(world, cfg) | {
+            sid for sid in {e.session_id for e in world.trials} if influence.session(sid) & withdrawn
+        }
+    return memo[withdrawn]
+
+
 def _label_one(
     rec: RecordState,
     world: World,
@@ -405,7 +422,7 @@ def _label_one(
     last_aff = max((world.position[g.event.id] for g in affirmations), default=-1)
 
     attested = cfg.gate.validation == "attested"
-    learned_under = tuple(sorted(w for w in withdrawn if w in influence.session(rec.proposed.session_id)))
+    learned_under = tuple(sorted(withdrawn & influence.session(rec.proposed.session_id)))
     counters, earlier, advice = [], [], []
     for g in counted(rec, world, cfg, Polarity.COUNTER):
         if not inside(rec.scope, g):
@@ -475,11 +492,8 @@ def _label_one(
     elif (attested and cfg.trials.entry == "open") or meets_l2(support, cfg):
         # Its own evidence would validate a fact, so it may be tested: a
         # randomized trial decides (DESIGN_V2 5.3).
-        suspect = modified_sessions(world, cfg) | {
-            sid for sid in {e.session_id for e in world.trials} if influence.session(sid) & withdrawn
-        }
         evaluate = trials.evaluate_sequential if attested else trials.evaluate
-        tr = evaluate(rec, world, cfg, frozenset(suspect))
+        tr = evaluate(rec, world, cfg, _suspect(world, cfg, influence, withdrawn))
         missing = trials.cannot_test(world, cfg, rec.scope.project, won=tr.status == "positive") if attested else None
         if missing:
             why = f"hypothesis: {missing}"

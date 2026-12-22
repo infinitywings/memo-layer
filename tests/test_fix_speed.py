@@ -1,0 +1,487 @@
+"""Hooks stay quick on a long log, and no answer changes for it.
+
+Three things hold that up, and each has its section here: a hook parses a
+line of the log at most once and labels it once; what the kernel works out
+the short way is what the plain way gives; and the answers kept on disk are
+never taken for a log, a content store or a start they were not worked out
+from."""
+
+import hashlib
+import json
+import random
+import shlex
+from collections import Counter
+from itertools import combinations
+from pathlib import Path
+
+import pytest
+import yaml
+
+from ledger_builder import Ledger, attested, cfg
+from random_logs import ABOUT, MESSAGE, damaged, lines_of, random_log
+from rka_memory import anchors, fingerprint, service
+from rka_memory.domain import Actor, Event, Integrity, Kind, RecordKind, State, collapse, derived_id, integrity
+from rka_memory.kernel import evidence, influence, taint, trials, views
+from rka_memory.kernel.labels import label
+from rka_memory.ledger import hooks, jsonl, recall
+from rka_memory.miner.dedup import similarity
+from rka_memory.service import Memory
+from rka_memory.world import World, project
+
+RULE = "always run the unit tests before you commit"
+UV = dict(project="/p/app", toolchain="uv", model_id="m1", user_context="default")
+CHECK = {"checks": {"outcome": {"command": ["true"], "messages": [MESSAGE]}, "isolation": {"python": "/usr/bin/python3", "confine": ["true"]}}}
+
+
+# 1. What a hook reads.
+
+
+@pytest.fixture
+def work(monkeypatch):
+    """Counts of what a hook did: lines of the log parsed, by their number of
+    times, labellings, and files of the content store opened."""
+
+    class Work:
+        def __init__(self) -> None:
+            self.start_over()
+
+        def start_over(self) -> None:
+            self.lines, self.labels, self.stored = Counter(), 0, 0
+
+    seen, event, label_, read = Work(), jsonl._event, service.label, taint._read
+
+    def parse(line):
+        seen.lines[line] += 1
+        return event(line)
+
+    def labelled(*args):
+        seen.labels += 1
+        return label_(*args)
+
+    def opened(*args):
+        seen.stored += 1
+        return read(*args)
+
+    monkeypatch.setattr(jsonl, "_event", parse)
+    monkeypatch.setattr(service, "label", labelled)
+    monkeypatch.setattr(taint, "_read", opened)
+    return seen
+
+
+@pytest.fixture
+def session(tmp_path, monkeypatch, work):
+    """Fires one hook of a session over a log that earlier sessions filled,
+    under the default config, and gives the lines the log had by its end."""
+    home, root = tmp_path / "home", tmp_path / "app"
+    root.mkdir()
+    (root / "calc.py").write_text("x = 1\n")
+    monkeypatch.setenv("RKA_MEMORY_DIR", str(home))
+    monkeypatch.setenv("RKA_MEMORY_CONFIG", str(tmp_path / "config.yaml"))
+    (tmp_path / "config.yaml").write_text(yaml.safe_dump({"skills": {"dir": str(tmp_path / "skills")}, "miner": {"backend": "none"}}))
+    monkeypatch.setattr(hooks, "spawn", lambda *args: None)
+    lg = Ledger()
+    where = {**UV, "project": str(root.resolve())}
+    for i in range(6):
+        lg.start(f"old{i}", **where)
+        said = lg.user_msg(f"old{i}", f"From now on, {RULE} number {i}.")
+        sha = taint_file(home / "blobs", f"what the command printed, number {i}")
+        lg._ev(Kind.TOOL_RESULT, Actor.TOOL, f"old{i}", {"tool": "Bash", "ok": True, "summary": "cut", "full_hash": sha})
+        lg.propose(f"old{i}", f"r{i}", kind=RecordKind.CONSTRAINT, content=f"{RULE} number {i}", about=("command:pytest",))
+        lg.link(f"r{i}", said, statement={"quote": f"{RULE} number {i}", "marker": "From now on"})
+        lg.end(f"old{i}")
+    (home / "ledger.jsonl").write_bytes(b"".join(lines_of(lg.events)))
+
+    def fire(event: str, **payload) -> int:
+        work.start_over()
+        body = {"session_id": "live", "cwd": str(root), "transcript_path": str(tmp_path / "t.jsonl"), "hook_event_name": event, **payload}
+        assert hooks.main(event, json.dumps(body)) == 0 and not (home / "hook-errors.log").exists()
+        return len((home / "ledger.jsonl").read_bytes().splitlines())
+
+    fire.root, fire.home, fire.transcript = root, home, tmp_path / "t.jsonl"
+    return fire
+
+
+def taint_file(blobs: Path, text: str) -> str:
+    blobs.mkdir(parents=True, exist_ok=True)
+    sha = hashlib.sha256(text.encode()).hexdigest()
+    (blobs / sha).write_text(text)
+    return sha
+
+
+def test_a_session_start_and_a_prompt_read_the_log_once_and_label_it_once(session, work):
+    total = session("SessionStart", source="startup")
+    assert set(work.lines.values()) == {1} and total - 1 <= len(work.lines) <= total and work.labels == 1
+    assert work.stored == 5, "the first label looks for the rules in all the agent printed before the last of them, once"
+    total = session("UserPromptSubmit", prompt="fix the bug in calc.py", prompt_id="p1")
+    assert set(work.lines.values()) == {1} and len(work.lines) <= total and work.labels == 1
+    assert work.stored == 0, "the next one has its answers"
+    total = session("UserPromptSubmit", prompt="and the other one", prompt_id="p2")
+    assert set(work.lines.values()) == {1} and len(work.lines) <= total and work.labels == 0
+
+
+def test_a_tool_call_does_not_read_the_log(session, work):
+    session("SessionStart", source="startup")
+    session("UserPromptSubmit", prompt="fix the bug", prompt_id="p1")
+    calc = str(session.root / "calc.py")
+    calls = {
+        "Bash": ({"command": "ls"}, {"stdout": "calc.py"}), "Read": ({"file_path": calc}, "x = 1"), "mcp__a__b": ({}, "found"),
+        "Edit": ({"file_path": calc, "old_string": "1", "new_string": "2"}, {"filePath": calc}),
+    }
+    for tool, (given, response) in calls.items():
+        call = {"tool_name": tool, "tool_input": given, "tool_use_id": f"t-{tool}"}
+        for event, more in (("PreToolUse", {}), ("PostToolUse", {"tool_response": response}), ("PostToolUseFailure", {"error": "Exit code 1"})):
+            session(event, **call, **more)
+            assert (work.lines, work.labels, work.stored) == ({}, 0, 0), (event, tool)
+    live = Memory.open().world().session("live")
+    assert {e.state_hash for e in live.events if e.kind is Kind.TOOL_CALL} == {live.state.hash()}
+    assert (live.state.project, live.state.task_class is None) == (str(session.root.resolve()), False)
+
+
+def test_a_tool_call_in_a_session_with_no_start_reads_the_log_once(session, work):
+    call = {"tool_name": "Read", "tool_input": {"file_path": "/x"}, "tool_response": "x"}
+    session("PostToolUse", **call, tool_use_id="1")
+    assert set(work.lines.values()) == {1} and work.labels == 0
+    session("PostToolUse", **call, tool_use_id="2")
+    assert not work.lines
+    assert {e.state_hash for e in Memory.open().world().session("live").events} == {""}
+
+
+def test_the_end_of_a_turn_reads_its_own_session_and_the_end_of_a_session_nothing(session, work):
+    session("SessionStart", source="startup")
+    session.transcript.write_text(json.dumps({"type": "assistant", "message": {"id": "m1", "content": [{"type": "text", "text": "Done."}]}}) + "\n")
+    session("Stop")
+    assert work.lines and all(b'"live"' in line for line in work.lines) and set(work.lines.values()) == {1}
+    session("Stop")
+    session("PostToolUse", tool_name="Bash", tool_input={"command": "ls"}, tool_response={"stdout": ""}, tool_use_id="b")
+    session("SessionEnd", reason="exit")
+    assert (work.lines, work.labels, work.stored) == ({}, 0, 0)
+    kinds = Counter(e.kind for e in Memory.open().world().session("live").events)
+    assert (kinds[Kind.ASSISTANT_MSG], kinds[Kind.SESSION_END]) == (1, 1)
+
+
+def test_a_verdict_and_a_session_end_inside_the_hook_read_the_log_once(session, work):
+    session("SessionStart", source="startup")
+    session("UserPromptSubmit", prompt="rkm confirm r1", prompt_id="p1")
+    assert set(work.lines.values()) == {1} and work.labels <= 2  # for the verdict, and for the skill files
+    settings = yaml.safe_load((session.home.parent / "config.yaml").read_text())
+    (session.home.parent / "config.yaml").write_text(yaml.safe_dump({**settings, "hooks": {"background": "off"}}))
+    session("SessionEnd", reason="exit")
+    assert set(work.lines.values()) == {1} and work.labels == 0
+
+
+def test_a_second_label_only_follows_what_bears_on_one(session, work):
+    """The gate's own events and a cost are in the log by the time the packet is built."""
+    memory, now = Memory.open(), Ledger().clock
+    first = memory.labels(now=now)
+    memory.append(Event.new(Kind.COST, Actor.RUNNER, "miner", {"component": "miner", "session_id": "old1"}))
+    assert memory.gate(now=now) and memory.labels(now=now) is first and work.labels == 1
+    assert label(memory.world(), memory.cfg, now).by_id == first.by_id
+    memory.append(Event.new(Kind.USER_REJECT, Actor.USER, "cli", {"record_id": "r1"}))
+    assert memory.labels(now=now).by_id["r1"].withdrawn
+
+
+# 2. The log as one process has read it, and as it is.
+
+
+def test_the_shared_projection_is_the_log_whatever_happens_to_it(tmp_path):
+    """Read after each change by the process that read it before the change."""
+    for seed in range(60):
+        r = random.Random(seed)
+        home = tmp_path / str(seed)
+        config = attested(ledger={"dir": str(home)})
+        lines = lines_of(random_log(r, home / "blobs").events)
+        memory, log, at, now = Memory.open(config), home / "ledger.jsonl", 0, Ledger().clock
+        while at < len(lines):
+            at += r.randrange(1, 40)
+            log.write_bytes(b"".join(lines[:at])[: -r.randrange(1, 60) if r.random() < 0.3 else None])
+            if r.random() < 0.3:
+                log.write_bytes(damaged(r, log.read_bytes() or b"\n"))
+            shared, plain = memory.current(), memory.world()
+            assert (shared, shared.touches, shared.known, shared.malformed) == (plain, plain.touches, plain.known, plain.malformed), seed
+            assert memory.labels(now=now).by_id == label(plain, config, now).by_id, seed
+        log.unlink()
+        assert memory.current() == World()
+
+
+def test_events_with_gives_the_events_of_the_lines_that_hold_a_text(tmp_path):
+    ledger = jsonl.JsonlLedger(tmp_path / "ledger.jsonl")
+    assert ledger.events_with('"s1"') == []
+    lg = random_log(random.Random(3), tmp_path / "blobs")
+    ledger.path.write_bytes(damaged(random.Random(0), b"".join(lines_of(lg.events))))
+    for sid in ("s1", "s2", "none"):
+        assert ledger.events_with(json.dumps(sid)) == [e for e in ledger.read() if sid in (e.session_id, e.payload.get("write_session_id"))]
+
+
+# 3. The short way and the plain way.
+
+
+def plain_words(segment: str) -> list[str]:
+    try:
+        return shlex.split(segment)
+    except ValueError:
+        return segment.split()
+
+
+def plain_taint(world, quote, before, blobs=None) -> bool:
+    def text(ev) -> str:
+        def strings(value):
+            if isinstance(value, dict | list):
+                return [s for v in (value.values() if isinstance(value, dict) else value) for s in strings(v)]
+            return [value] if isinstance(value, str) else []
+
+        kept = [blobs / ev.payload[f] for f in ("post_hash", "hash", "full_hash") if blobs and ev.payload.get(f)]
+        return collapse(" ".join([*strings(ev.payload), *(p.read_text(errors="replace") for p in kept if p.is_file())])).lower()
+
+    def tainted(ev) -> bool:
+        marks = blobs / ev.payload["marks"] if blobs and ev.payload.get("marks") else None
+        known = marks is not None and marks.is_file()
+        if ev.payload.get("unstored") or ("marks" in ev.payload and not known) or words in text(ev):
+            return True
+        return known and fingerprint.may_hold(fingerprint.read(marks.read_bytes()), words)
+
+    words, here = collapse(quote).lower(), world.state_of(before).project
+    return bool(words) and any(
+        ev.kind in taint.AGENT_CONTENT and integrity(ev) is Integrity.AGENT and world.before(ev.id, before.id)
+        and (here is None or world.state_of(ev).project in (None, here)) and tainted(ev)
+        for ev in list(world.events.values())
+    )
+
+
+def plain_reach(self) -> None:
+    records = list(self.world.records.values())
+    self._dependents, self._versions = {r.id: set() for r in records}, {r.id: set() for r in records}
+    for rec in records:
+        for dep in rec.spec.dependencies:
+            self._dependents.setdefault(dep, set()).add(rec.id)
+        if rec.spec.supersedes:
+            self._versions[rec.id].add(rec.spec.supersedes)
+            self._versions.setdefault(rec.spec.supersedes, set()).add(rec.id)
+    for a, b in combinations(records, 2):
+        if a.spec.kind is b.spec.kind and similarity(a.spec.content, b.spec.content) >= self.cfg.dedup_threshold:
+            self._versions[a.id].add(b.id)
+            self._versions[b.id].add(a.id)
+
+
+def plain_corrected(world, session) -> bool:
+    for e in world.events.values():
+        if e.kind in trials.CORRECTIONS and e.payload.get("write_session_id") == session.id:
+            return True
+        if e.kind is Kind.USER_REPEAT and world.state_of(e).project == session.state.project:
+            first = world.events.get(e.payload["matched_event_id"])
+            if first is not None and first.session_id == session.id:
+                return True
+    return False
+
+
+def answers(world: World, config, now) -> list:
+    """What a log says to everyone who asks the kernel."""
+    labels = label(world, config, now)
+    tried = tuple(trials.candidates(world, labels, config))
+    near = [*list(world.sessions.values())[-1:], *views.recent_sessions(world, "/p/app", "none")]
+    packets = [
+        views.packet(world, labels, config, State(**UV), arm=arm, channel=channel, treated=tried, budget_tokens=budget,
+                     anchors=world.reached(near, ABOUT)).render()
+        for arm, channel, budget in (("gated", "session_start", None), ("sourced", "session_start", None), ("gated", "prompt", 250))
+    ]
+    return [labels.by_id, labels.withdrawn, packets, trials.clusters(world, list(tried), config), evidence.modified_sessions(world, config)]
+
+
+def test_labels_and_packets_are_those_of_the_plain_definitions(tmp_path, monkeypatch):
+    """On random logs, under both validations, read afresh and shared."""
+    logs, found = [], []
+    for seed in range(100):
+        home = tmp_path / str(seed)
+        lg = random_log(random.Random(seed), home / "blobs")
+        for build in (attested, cfg):
+            config = build(**CHECK, ledger={"dir": str(home)})
+            logs.append((lg, config))
+            found.append(answers(project(lg.events), config, lg.clock))
+            memory = Memory.open(config)
+            memory.ledger.path.write_bytes(b"".join(lines_of(lg.events)))
+            for _ in range(2):  # without kept answers, and with them
+                memory = Memory.open(config)
+                assert memory.labels(now=lg.clock).by_id == found[-1][0], seed
+    monkeypatch.setattr(anchors, "_words", plain_words)
+    anchors.command_anchors.cache_clear()
+    monkeypatch.setattr(evidence, "taint", plain_taint)
+    monkeypatch.setattr(influence.Reach, "__post_init__", plain_reach)
+    monkeypatch.setattr(trials, "_corrected", plain_corrected)
+    monkeypatch.setattr(World, "memo", lambda *args: {})
+    monkeypatch.setattr(World, "reached", lambda world, near, about: frozenset(about) & frozenset().union(*(s.anchors for s in near)))
+    assert [answers(project(lg.events), config, lg.clock) for lg, config in logs] == found
+    reasons = Counter(lab.reason.split(":")[0] for by_id, *_ in found for lab in by_id.values())
+    assert min(reasons["the user stated it as a standing rule"], reasons["in trial"], sum(n for why, n in reasons.items() if "settles it" in why)) > 5
+
+
+def test_a_word_of_a_message_names_only_what_the_project_had_touched_before_it():
+    lg = Ledger()
+    for sid, root in (("early", "/p/app"), ("work", "/p/app"), ("later", "/p/app"), ("elsewhere", "/p/other")):
+        lg.start(sid, **{**UV, "project": root})
+    lg.user_msg("early", "rerun pytest")
+    lg.exit("work", 0, "pytest")
+    lg.write("work", "/p/app/src/calc.py")
+    lg.user_msg("later", "fix calc.py")
+    lg.user_msg("elsewhere", "fix calc.py")
+    for order in (["later", "early"], ["early", "later"]):
+        world = project(lg.events)
+        assert world.reached([world.sessions[s] for s in order], ABOUT) == {"file:src/calc.py"}
+        assert world.reached([world.sessions["elsewhere"]], ABOUT) == frozenset()
+
+
+def test_a_command_is_taken_apart_as_a_shell_does():
+    r = random.Random(5)
+    pieces = ["a", "b c", " ", "\t", "\n", "'", '"', "\\", "#", "-m", "é", "\x0b", "\u3000", "$", "uv run ", "\r", "''", '\\"']
+    for _ in range(20_000):
+        segment = "".join(r.choices(pieces, k=r.randrange(12)))
+        assert anchors._words(segment) == plain_words(segment), repr(segment)
+
+
+# 4. Answers kept on disk.
+
+
+def kept(home: Path) -> Path:
+    return home / recall.NAME
+
+
+def by_recall(home: Path, now, config=None) -> dict:
+    """The labels a new process gives, with what is kept in `home`."""
+    return Memory.open(config or attested(ledger={"dir": str(home)})).labels(now=now).by_id
+
+
+def by_reading(home: Path, now, config=None) -> dict:
+    config = config or attested(ledger={"dir": str(home)})
+    return label(project(jsonl.JsonlLedger(home / "ledger.jsonl").read()), config, now).by_id
+
+
+@pytest.fixture
+def stated(tmp_path):
+    """A log whose one rule is the user's own words, at L2, with the answer kept."""
+    home, lg = tmp_path / "home", Ledger()
+    lg.start("s1", **UV)
+    sha = taint_file(home / "blobs", "nothing of the kind")
+    lg._ev(Kind.TOOL_RESULT, Actor.TOOL, "s1", {"tool": "Bash", "ok": True, "summary": "42 passed", "full_hash": sha})
+    lg._ev(Kind.TOOL_RESULT, Actor.TOOL, "s1", {"tool": "Bash", "ok": True, "summary": "cut", "full_hash": derived_id("", "gone")})
+    said = lg.user_msg("s1", f"From now on, {RULE}.")
+    lg.propose("s1", "r1", kind=RecordKind.CONSTRAINT, content=RULE)
+    lg.link("r1", said, statement={"quote": RULE, "marker": "From now on"})
+    lg.end("s1")
+    (home / "ledger.jsonl").write_bytes(b"".join(lines_of(lg.events)))
+    assert by_recall(home, lg.clock)["r1"].valid and kept(home).exists()
+    lg.home, lg.sha = home, sha
+    return lg
+
+
+def test_kept_answers_are_the_owners_hold_no_words_and_can_go(stated, monkeypatch):
+    assert kept(stated.home).stat().st_mode & 0o777 == 0o600
+    text = kept(stated.home).read_text()
+    assert not any(word in text for word in RULE.split() if len(word) > 4)
+    opened = []
+    monkeypatch.setattr(taint, "_read", lambda *args: opened.append(args))
+    assert by_recall(stated.home, stated.clock)["r1"].valid and not opened
+    kept(stated.home).unlink()
+    assert by_recall(stated.home, stated.clock)["r1"].valid and opened
+
+
+def edited(stated) -> None:
+    log = stated.home / "ledger.jsonl"
+    log.write_bytes(log.read_bytes().replace(b"42 passed", RULE.encode()))
+
+
+def put_in(stated) -> None:
+    log = stated.home / "ledger.jsonl"
+    first, rest = log.read_bytes().split(b"\n", 1)
+    reply = Ledger()._ev(Kind.ASSISTANT_MSG, Actor.MODEL, "s1", {"text": f"You should {RULE}."})
+    log.write_bytes(first + b"\n" + lines_of([reply])[0].replace(b"ev_0001", b"ev_new") + rest)
+
+
+def stored_file_changed(stated) -> None:
+    (stated.home / "blobs" / stated.sha).write_text(f"it said {RULE}")
+
+
+def stored_file_found_again(stated) -> None:
+    (stated.home / "blobs" / derived_id("", "gone")).write_text(f"it said {RULE}")
+
+
+@pytest.mark.parametrize("change", [edited, put_in, stored_file_changed, stored_file_found_again])
+def test_kept_answers_do_not_outlive_what_they_rest_on(stated, change):
+    change(stated)
+    assert not by_recall(stated.home, stated.clock)["r1"].valid
+    assert by_recall(stated.home, stated.clock) == by_reading(stated.home, stated.clock)
+
+
+def test_kept_answers_do_not_outlive_the_start_that_says_where_a_session_ran(tmp_path):
+    """The agent of a session in another project said the words; until that
+    session has a start in the log it may have run here, and then the words
+    are taint. The other way round is the one that must not be missed."""
+    home, lg = tmp_path / "home", Ledger()
+    lg.start("s1", **UV)
+    lg.start("s2", **{**UV, "project": "/p/other"})
+    lg._ev(Kind.ASSISTANT_MSG, Actor.MODEL, "s2", {"text": f"You should {RULE}."})
+    said = lg.user_msg("late", f"From now on, {RULE}.")
+    lg.propose("late", "r1", kind=RecordKind.CONSTRAINT, content=RULE)
+    lg.link("r1", said, statement={"quote": RULE, "marker": "From now on"})
+    home.mkdir()
+    log = home / "ledger.jsonl"
+    log.write_bytes(b"".join(lines_of(lg.events)))
+    here = Memory.open(attested(ledger={"dir": str(home)}))
+    assert not by_recall(home, lg.clock)["r1"].valid and not here.labels().by_id["r1"].valid
+    lg.start("late", **UV)
+    log.write_bytes(b"".join(lines_of(lg.events)))
+    assert here.labels().by_id["r1"].valid
+    assert by_recall(home, lg.clock)["r1"].valid and by_recall(home, lg.clock) == by_reading(home, lg.clock)
+
+
+@pytest.mark.parametrize("file", [b"", b"null", b"[1]", b"{", b'{"bytes": "9"}', b"\xff"])
+def test_a_file_of_answers_that_is_not_one_is_passed_over(stated, file):
+    kept(stated.home).write_bytes(file)
+    assert by_recall(stated.home, stated.clock)["r1"].valid
+
+
+def test_answers_from_other_code_or_another_user_are_passed_over(stated, monkeypatch):
+    forged = json.loads(kept(stated.home).read_text())
+    forged["answers"] = dict.fromkeys(forged["answers"], True)
+
+    def write(mode: int, **changes) -> None:
+        kept(stated.home).write_text(json.dumps({**forged, **changes}))
+        kept(stated.home).chmod(mode)
+
+    write(0o600)
+    assert not by_recall(stated.home, stated.clock)["r1"].valid, "the file is read"
+    write(0o600, code="0" * 64)
+    assert by_recall(stated.home, stated.clock)["r1"].valid
+    write(0o644)
+    assert by_recall(stated.home, stated.clock)["r1"].valid
+
+
+def test_a_disk_that_takes_no_file_costs_no_label(stated, monkeypatch):
+    kept(stated.home).unlink()
+
+    def full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(recall.tempfile, "mkstemp", full)
+    assert by_recall(stated.home, stated.clock)["r1"].valid and not kept(stated.home).exists()
+
+
+SEEDS = range(50)
+
+
+def test_kept_answers_give_the_labels_of_any_later_log(tmp_path):
+    """Whatever is done to a random log and its store after its answers were
+    kept, a new process labels it as one that reads everything does."""
+    changed = 0
+    for seed in SEEDS:
+        r, home = random.Random(seed), tmp_path / str(seed)
+        lg, config = random_log(r, home / "blobs"), attested(ledger={"dir": str(home)})
+        log, lines, stored = home / "ledger.jsonl", lines_of(lg.events), sorted((home / "blobs").iterdir())
+        for at in sorted(r.sample(range(1, len(lines)), 2)):
+            log.write_bytes(b"".join(lines[:at]))
+            before = by_recall(home, lg.clock, config)
+            assert before == by_reading(home, lg.clock, config), seed
+        log.write_bytes(damaged(r, b"".join(lines)) if r.random() < 0.6 else b"".join(lines))
+        for blob in r.sample(stored, min(2, len(stored))) if r.random() < 0.5 else ():
+            blob.unlink() if r.random() < 0.5 else blob.write_text(f"it said {r.choice(['nothing', RULE])}")
+        after = by_reading(home, lg.clock, config)
+        assert by_recall(home, lg.clock, config) == after, seed
+        changed += before != after
+    assert changed > len(SEEDS) // 3

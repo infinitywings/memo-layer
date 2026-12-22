@@ -65,7 +65,7 @@ from rka_memory import pins
 from rka_memory.kernel.evidence import affirmation, counted, statement
 from rka_memory.kernel.labels import Labels, valid
 from rka_memory.skills.gate import skill_name
-from rka_memory.world import RecordState, World
+from rka_memory.world import RecordState, Session, World
 
 MAX_CONTENT_CHARS = 400
 DESCRIPTION_MAX = 1024
@@ -146,17 +146,17 @@ def session_arm(world: World, session_id: str, cfg: Config, today: date) -> str:
     return arm_for(today, cfg)
 
 
-def recent_anchors(world: World, project: str | None, before_session: str) -> frozenset[str]:
-    """Anchors the project's last few ended sessions touched, other than
-    `before_session`: the budget's selection key, fixed for a whole session."""
+def recent_sessions(world: World, project: str | None, before_session: str) -> list[Session]:
+    """The project's last few ended sessions, other than `before_session`:
+    what they touched is the budget's selection key, fixed for a whole session."""
     if not project:
-        return frozenset()
+        return []
     ended = [
         s for s in world.sessions.values()
         if s.id != before_session and s.ended is not None and s.started is not None and s.state.project == project
     ]
     ended.sort(key=lambda s: world.position[s.ended.id])
-    return frozenset().union(*(s.anchors for s in ended[-RECENT_SESSIONS:]))
+    return ended[-RECENT_SESSIONS:]
 
 
 def _quoted_from(rec: RecordState, world: World, cfg: Config, source: Integrity) -> bool:

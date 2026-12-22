@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
@@ -23,21 +23,36 @@ from rka_memory.domain import (
     derived_id,
     kept_text,
 )
-from rka_memory.kernel import views
-from rka_memory.kernel import trials
+from rka_memory.kernel import taint, trials, views
 from rka_memory.kernel.evidence import applicable, counted, inside, statement
 from rka_memory.kernel.impact import impact
 from rka_memory.kernel.labels import ENGINE_SESSION, Labels, audit_events, label
-from rka_memory.ledger.jsonl import JsonlLedger
+from rka_memory.ledger.jsonl import Follower, JsonlLedger
+from rka_memory.ledger.recall import Recall
 from rka_memory.world import NODE_OPS, World, project
 
 CLI_SESSION = "cli"
+# What no label reads: the audit trail the labels themselves leave, and costs.
+UNREAD_BY_LABELS = frozenset({Kind.RUNG_CHANGE, Kind.COST})
+
+
+class _Shared:
+    """The log as one `Memory` has read it: the projection, and the labels
+    last given to it, which hold until an event that bears on them."""
+
+    def __init__(self, log: Follower) -> None:
+        self.log = log
+        self.world = World()
+        self.recall = Recall(log)
+        self.bearing = 0
+        self.labels: tuple[int, datetime, Config, Labels] | None = None
 
 
 @dataclass
 class Memory:
     cfg: Config
     ledger: JsonlLedger
+    _shared: _Shared | None = field(default=None, init=False, repr=False, compare=False)
 
     @classmethod
     def open(cls, cfg: Config | None = None) -> Memory:
@@ -45,14 +60,50 @@ class Memory:
         return cls(cfg, JsonlLedger(cfg.ledger_dir / "ledger.jsonl"))
 
     def world(self) -> World:
+        """The projection of the log, read from its first line: the caller's
+        own, to fold events into that the log does not hold."""
         return project(self.ledger.read())
+
+    def current(self) -> World:
+        """The projection of the log as it now stands, for reading only.
+        There is one for the life of this object, and each call adds the lines
+        the log has gained: a hook asks many times, and a long log takes too
+        long to read twice. Equal to `world()` on every log."""
+        held = self._shared or _Shared(self.ledger.follow())
+        anew, events = held.log.more()
+        if anew:
+            held = _Shared(held.log)
+            taint.answers(held.world, self.cfg.ledger_dir / "blobs").recall = held.recall
+        for ev in events:
+            held.world.apply(ev)
+            held.bearing += ev.kind not in UNREAD_BY_LABELS
+        self._shared = held
+        return held.world
 
     def append(self, *events: Event) -> None:
         self.ledger.append(events)
 
+    def _append_to(self, world: World, events: list[Event]) -> None:
+        """Append `events` and bring `world` up to them. The shared projection
+        reads them back, and so holds them in the order the log does."""
+        self.append(*events)
+        shared = self._shared is not None and world is self._shared.world
+        if not shared or self.current() is not world:
+            for ev in events:
+                world.apply(ev)
+
     def labels(self, world: World | None = None, now: datetime | None = None) -> Labels:
-        """Every record's label, computed from the log alone."""
-        return label(world or self.world(), self.cfg, now or clock_now())
+        """Every record's label, computed from the log alone. Those of the
+        shared projection are given again until the log says more or `now`
+        is another moment."""
+        world, now = world or self.current(), now or clock_now()
+        held = self._shared
+        if held is None or world is not held.world:
+            return label(world, self.cfg, now)
+        if held.labels is None or held.labels[:2] != (held.bearing, now) or held.labels[2] is not self.cfg:
+            held.labels = held.bearing, now, self.cfg, label(world, self.cfg, now)
+            held.recall.save(world)
+        return held.labels[3]
 
     def gate(self, *, session_id: str = ENGINE_SESSION, now: datetime | None = None) -> list[Event]:
         """Label the ledger and append the audit events that bring the
@@ -60,8 +111,8 @@ class Memory:
         now = now or clock_now()
         with self.ledger.exclusive():
             started = time.monotonic()
-            world = self.world()
-            moves = audit_events(world, label(world, self.cfg, now), now)
+            world = self.current()
+            moves = audit_events(world, self.labels(world, now), now)
             cost = Event.new(
                 Kind.COST,
                 Actor.RUNNER,
@@ -98,14 +149,16 @@ class Memory:
         no record on trial is delivered and no coin is tossed; one could hand
         a session the record its own coin withheld."""
         now = now or clock_now()
-        world = world or self.world()
+        world = world or self.current()
         arm = arm or views.arm_for(now.astimezone().date(), self.cfg)
         anchors = frozenset()
-        if self.cfg.graph_anchors:
-            anchors = views.recent_anchors(world, state.project, session_id)
-            if channel != "session_start":
-                anchors |= world.session(session_id).anchors
-        labels = label(world, self.cfg, now)
+        about = {a for r in world.records.values() for a in r.spec.about} if self.cfg.graph_anchors else set()
+        if about:
+            near = views.recent_sessions(world, state.project, session_id)
+            if channel != "session_start" and session_id in world.sessions:
+                near.append(world.sessions[session_id])
+            anchors = world.reached(near, about)
+        labels = self.labels(world, now)
         treated = self._trial_arms(world, labels, state, session_id) if arm == "gated" and on_trial else ()
         view = views.packet(
             world,
@@ -181,15 +234,13 @@ class Memory:
             if arm == "treated":
                 treated.append(rid)
         if new:
-            self.append(*new)
-            for ev in new:
-                world.apply(ev)
+            self._append_to(world, new)
         return tuple(treated)
 
     def verdict(self, record_id: str, *, confirm: bool, session_id: str = CLI_SESSION, reason: str = "") -> Event:
         """Record a user verdict. Call only from paths the user types into
         (the CLI, or an `rkm` prompt caught by the UserPromptSubmit hook)."""
-        if record_id not in self.world().records:
+        if record_id not in self.current().records:
             raise KeyError(f"unknown record {record_id}")
         kind = Kind.USER_CONFIRM if confirm else Kind.USER_REJECT
         payload: dict[str, Any] = {"record_id": record_id}
@@ -224,7 +275,7 @@ class Memory:
 
         root = Path(project)
         wrote: dict[str, str] = {}
-        for ev in self.world().events.values():
+        for ev in self.current().events.values():
             if ev.kind in (Kind.FILE_WRITE, Kind.FILE_SNAPSHOT) and isinstance(ev.payload.get("path"), str):
                 wrote[ev.payload["path"]] = str(ev.payload.get("post_hash") or ev.payload.get("hash"))
             elif ev.kind is Kind.FILE_SNAPSHOT and isinstance(ev.payload.get("tests"), dict):
@@ -254,7 +305,7 @@ class Memory:
     ) -> Event:
         """Record a user amendment. Call only from paths the user types into
         (`commands.run`). An op that creates a node names it here."""
-        if target not in self.world().records:
+        if target not in self.current().records:
             raise KeyError(f"unknown record {target}")
         payload: dict[str, Any] = {"op": op, "target": target}
         if text:
@@ -271,13 +322,14 @@ class Memory:
 
     def impact(self, record_id: str, now: datetime | None = None) -> dict[str, Any]:
         """What rejecting `record_id` would do. Records nothing."""
-        return impact(self.world(), self.cfg, now or clock_now(), record_id)
+        return impact(self.current(), self.cfg, now or clock_now(), record_id)
 
     def session_state(self, session_id: str, world: World | None = None) -> State:
-        return (world or self.world()).session(session_id).state
+        session = (world or self.current()).sessions.get(session_id)
+        return session.state if session is not None else State()
 
     def explain(self, record_id: str, world: World | None = None, now: datetime | None = None) -> dict[str, Any]:
-        world = world or self.world()
+        world = world or self.current()
         labels = self.labels(world, now)
         rec = world.records[record_id]
         lab = labels.by_id[record_id]

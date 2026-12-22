@@ -8,11 +8,12 @@ import subprocess
 import tempfile
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Iterator
-
-import httpx
+from typing import TYPE_CHECKING, Any, Callable, Iterator
 
 from rka_memory.config import Config
+
+if TYPE_CHECKING:
+    import httpx
 
 
 @dataclass(frozen=True)
@@ -231,6 +232,8 @@ def openai_compat(cfg: Config, transport: httpx.BaseTransport | None = None) -> 
         raise ValueError("miner.backend openai_compat needs miner.base_url")
     if not cfg.miner_model:
         raise ValueError("miner.backend openai_compat needs miner.model")
+    import httpx  # not at the top: every hook imports this module, and httpx takes as long to load as all of ours
+
     url = cfg.miner_base_url.rstrip("/") + "/chat/completions"
 
     def run(prompt: str) -> Completion:

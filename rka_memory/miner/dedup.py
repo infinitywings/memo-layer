@@ -26,10 +26,12 @@ def similarity(a: str, b: str) -> float:
     paraphrases by. Two Chinese texts that share one English word score 1.0
     here, which in the kernel only makes evidence count as not independent.
     `find_duplicate` compares by `trials.similarity`, which reads CJK text."""
-    ta, tb = tokens(a), tokens(b)
-    if not ta or not tb:
-        return 0.0
-    return len(ta & tb) / len(ta | tb)
+    return likeness(tokens(a), tokens(b))
+
+
+def likeness(ta: frozenset[str], tb: frozenset[str]) -> float:
+    shared = len(ta & tb)
+    return shared / (len(ta) + len(tb) - shared) if ta and tb else 0.0
 
 
 def find_duplicate(
