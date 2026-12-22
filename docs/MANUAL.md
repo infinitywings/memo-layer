@@ -69,7 +69,7 @@ rka-memory tests pin tests/
 
 At the end of each session it copies the project, puts your pinned version of the tests back over whatever the agent left, and runs them with pytest. The first failure gives the next session a report of which tests failed. The same failure in a second session becomes a validated record.
 
-**Set a Python interpreter and a sandbox before you pin.** The tests run code the agent wrote, so without both keys the check does not run and each session logs it as `not configured`. The pin still opens trials: about half of your sessions, in every project that shares the log, then start with unconfirmed lessons that no check scores.
+**Set a Python interpreter and a sandbox before you pin.** The tests run code the agent wrote, so without both keys the check does not run and each session logs it as `not configured`. No lesson goes on trial then either: a trial needs a check that can run in the lesson's own project.
 
 ```yaml
 # ~/.rka-memory/config.yaml

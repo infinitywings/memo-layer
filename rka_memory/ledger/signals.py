@@ -227,15 +227,17 @@ def similarity(a: str, b: str) -> float:
 
 
 def detect_repeat(world: World, prompt_event: Event, cfg: Config) -> Event | None:
-    """A USER_REPEAT when the prompt restates one from an earlier session:
-    similar enough, and asking for the same thing (`substituted`)."""
+    """A USER_REPEAT when the prompt restates one from an earlier session of
+    the same project: similar enough, and asking for the same thing
+    (`substituted`). The same words in another project ask for other work."""
     text = str(prompt_event.payload.get("text") or "")
     if not _tokens(text):
         return None
+    project = world.session(prompt_event.session_id).state.project
     earlier = [
         [ev for ev in s.events if ev.kind is Kind.USER_MSG and ev.actor is Actor.USER]
         for s in world.sessions.values()
-        if s.id != prompt_event.session_id
+        if s.id != prompt_event.session_id and s.state.project == project
     ]
     earlier = sorted((msgs for msgs in earlier if msgs), key=lambda msgs: world.position[msgs[0].id])
     best: tuple[float, Event] | None = None

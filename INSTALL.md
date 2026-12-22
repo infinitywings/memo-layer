@@ -157,11 +157,16 @@ use the memory learned in Claude Code and Codex sessions.
      "mcpServers": {
        "rka-memory": {
          "command": "<SRC>/bin/rka-memory",
-         "args": ["mcp"]
+         "args": ["mcp", "--project-from-agent"]
        }
      }
    }
    ```
+
+   `--project-from-agent` lets the agent say which workspace is open, since
+   Antigravity records no session that would. Without it the server answers
+   only for the directory it was started in. Leave it out of the entries for
+   other agents.
 
 2. Copy the rule files. First check that none of them would replace a rule
    the user already has:
@@ -260,7 +265,8 @@ CX=$(ls -d "${CODEX_HOME:-$HOME/.codex}"/plugins/cache/memo-layer/rka-memory/*/ 
 codex mcp add rka-memory -- "${CX}bin/rka-memory" mcp
 ```
 
-Then the Codex `codex_dir` setting in 3b, and for Antigravity, step 2 of 3c.
+Then the Codex `codex_dir` setting in 3b, and for Antigravity, steps 1 and 2 of
+3c (an entry made before this release lacks `--project-from-agent`).
 Tell the user to start new sessions, and in Codex to trust the hooks again
 in `/hooks` (Codex skips hooks that changed until they are re-trusted).
 

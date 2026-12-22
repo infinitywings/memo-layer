@@ -22,7 +22,7 @@ from rka_memory.config import ARMS
 from rka_memory.domain import Event, Kind, Rung
 from rka_memory.skills.gate import skill_name
 from rka_memory.workload import files
-from rka_memory.world import RecordState, World
+from rka_memory.world import RecordState, Session, World
 
 PACKET_CHANNELS = ("session_start", "prompt")
 COMPARE: dict[str, Callable[[Any, Any], bool]] = {
@@ -159,24 +159,39 @@ def _fisher(tn: int, tk: int, wn: int, wk: int) -> float:
 
 def _trial_status(world: World, arms: dict[str, str], before: int | None) -> str:
     """A procedure's trial recomputed from the log: sessions with a coin, in
-    the order they ended (before position `before` if given). A session is
-    good when its last outcome check, if any, passed and the user corrected
-    nothing it did. A session whose modification check found its tests
-    changed, or whose outcome check never logged a result, counts against
-    promotion: a failure if treated, a pass if withheld. Decided once, when
-    both arms hold three sessions, by a one-sided Fisher test at 0.05."""
+    the order they ended (up to position `before` if given); one killed while
+    it owed a check's result ends, for this, where the next session starts. A
+    session is good when its last outcome check, if any, passed and the user
+    corrected nothing it did. A session whose modification check found its
+    tests changed, or that was killed so, or whose outcome check never logged
+    a result, counts against promotion: a failure if treated, a pass if
+    withheld. Decided once, when both arms hold three sessions, by a
+    one-sided Fisher test at 0.05."""
     n = {"treated": [0, 0], "withheld": [0, 0]}
     changed = {e.session_id for e in world.checks if e.payload.get("check") == "modification" and not e.payload.get("passed")}
+    starts = sorted(world.position[s.started.id] for s in world.sessions.values() if s.started is not None)
+
+    def end_of(s: Session) -> int | None:
+        if s.ended is not None:
+            return world.position[s.ended.id]
+        marks = [e for e in s.events if e.kind is Kind.CHECK and e.payload.get("check") in ("outcome", "modification")
+                 and e.payload.get("on") in (None, "isolation")]
+        if not marks or "due" not in (marks[-1].payload.get("status"), marks[-1].payload.get("isolation")):
+            return None
+        return next((at for at in starts if at > world.position[marks[-1].id]), None)
+
     ended = sorted(
-        (world.position[s.ended.id], s)
-        for s in (world.sessions.get(x) for x in arms)
-        if s is not None and s.ended is not None and (before is None or world.position[s.ended.id] < before)
+        ((at, s) for s in (world.sessions.get(x) for x in arms) if s is not None and (at := end_of(s)) is not None and (before is None or at <= before)),
+        key=lambda row: row[0],
     )
     for _, s in ended:
         verdicts = [e.payload for e in s.events if e.kind is Kind.CHECK and e.payload.get("check") == "outcome"]
-        unfinished = bool(verdicts) and "passed" not in verdicts[-1]
-        corrected = any(e.kind is Kind.USER_REPEAT for e in s.events) or any(
-            e.kind in (Kind.USER_UNDO, Kind.USER_EDIT) and e.payload.get("write_session_id") == s.id for e in world.events.values()
+        unfinished = s.ended is None or bool(verdicts) and "passed" not in verdicts[-1]
+        asked = {e.id for e in s.events if e.kind is Kind.USER_MSG}
+        corrected = any(
+            e.kind in (Kind.USER_UNDO, Kind.USER_EDIT) and e.payload.get("write_session_id") == s.id
+            or e.kind is Kind.USER_REPEAT and e.payload.get("matched_event_id") in asked and world.state_of(e).project == s.state.project
+            for e in world.events.values()
         )
         ok = not corrected and (not verdicts or verdicts[-1].get("passed") is True)
         arm = n.get(arms[s.id])

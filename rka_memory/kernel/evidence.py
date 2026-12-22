@@ -308,6 +308,26 @@ def counted(rec: RecordState, world: World, cfg: Config, polarity: Polarity) -> 
     return sorted(unique.values(), key=lambda g: world.position[g.event.id])
 
 
+def tainted_rule(rec: RecordState, world: World, cfg: Config) -> int:
+    """The ledger position of the latest message in which the user stated the
+    record's exact words as a standing rule, which would confirm it but for
+    taint; -1 when there is none. For the label's reason only: it decides no
+    rung."""
+    at = -1
+    if cfg.gate.validation != "attested":
+        return at
+    for link in rec.links:
+        ev, made_by = world.events.get(link.event_id), world.events.get(link.via)
+        if link.polarity is not Polarity.SUPPORT or link.via in world.defeated or ev is None or made_by is None or not testimony(ev):
+            continue
+        if made_by.session_id != ev.session_id or not rec.scope.covers(world.state_of(ev)):
+            continue
+        said = statement(made_by, ev, cfg)  # without the world it does not look for taint
+        if said is not None and said[1] and collapse(said[0]) == collapse(rec.spec.content) and taint(world, said[0], ev, cfg.ledger_dir / "blobs"):
+            at = max(at, world.position[ev.id])
+    return at
+
+
 def affirmation(g: Grounding) -> bool:
     """A user confirm, a standing statement of exactly what the record says,
     or the user's typed amendment that wrote the record."""

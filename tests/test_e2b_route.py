@@ -14,7 +14,7 @@ from rka_memory.miner.miner import build_prompt, view_of, windows
 from rka_memory.world import project
 
 UV = dict(project="/p/app", toolchain="uv", task_class="coding", model_id="m1", user_context="default")
-CHECK = {"checks": {"outcome": {"command": ["true"]}}}
+CHECK = {"checks": {"isolation": {"python": "python", "confine": ["confine"]}, "outcome": {"command": ["true"]}}}
 OPEN = {**CHECK, "trials": {"entry": "open"}}
 HANDOFF = "# Handoff\n\n" + "- filler about the repository.\n" * 12 + "- Every calc function must raise TypeError for a bool argument."
 RULE = "Every calc function must raise TypeError for a bool argument"

@@ -26,7 +26,7 @@ The Docker setup for dsh (`docker/dsh`, `scripts/dsh-docker`) mounts the same sp
 | test_result | tool, runner | `passed`, `command`, `tool_use_id` | support if passed, else counter |
 | user_edit | user | `path`, `write_event_id`, `write_session_id`, `lines_added`, `lines_removed` | support or counter |
 | user_undo | user | `path`, `write_event_id`, `write_session_id` | counter |
-| user_repeat | user | `prompt_event_id`, `matched_event_id`, `similarity` | support |
+| user_repeat | user | `prompt_event_id`, `matched_event_id` (in an earlier session of the same project, whose trial outcome it makes bad), `similarity` | support |
 | user_confirm | user | `record_id` | support, always inside scope |
 | user_reject | user | `record_id`, `reason` | counter, always inside scope |
 | session_end | runner | `reason`, `tokens_total`, `tokens_before_first_write`, `first_write_seen` | none |
@@ -38,7 +38,7 @@ The Docker setup for dsh (`docker/dsh`, `scripts/dsh-docker`) mounts the same sp
 | judgment | model, runner | session: `target=session`, `session_id`, `field`, `value`, `judge`; record: `target=record`, `record_id`, `field`, `value`, `applies`, `judge` | none |
 | cost | runner | `component` (miner, gate), `session_id`, `tokens`, `seconds`; a miner cost also names `through`, the last event its prompt covered | none |
 | workspace_reset | runner | `path`: a project path a test harness removed between sessions as housekeeping; file-change detection skips a write to that path made before the reset | none |
-| check | runner | `check`, `passed`. Citations and falsifiers (`citation`, `falsifier`): `record_id`, `paths`, `anchors`, `path`, `quote`. Modification checks of rule 2 (`modification`): `paths` changed, with `added` at session end (and `isolation: due` when a re-run follows), `on` = `write` (one file-tool write), `shell` (the project re-read after any other tool not known to be read-only) or `isolation` (every test re-run alone at session end, with `tests`, `failed` ids and `error`). The user's outcome check (`outcome`, DESIGN_V2 5.3): first `status: due`, then `passed`, with `exit_code` or `error`; a trial's outcome. Logged before any label reads it | a failed citation or falsifier withdraws its record; a passing check never grounds |
+| check | runner | `check`, `passed`. Citations and falsifiers (`citation`, `falsifier`): `record_id`, `paths`, `anchors`, `path`, `quote`. Modification checks of rule 2 (`modification`): `paths` changed, with `added` at session end (and `isolation: due` when a re-run follows), `on` = `write` (one file-tool write), `shell` (the project re-read after any other tool not known to be read-only) or `isolation` (every test re-run alone at session end, with `tests`, `failed` ids and `error`). The user's outcome check (`outcome`, DESIGN_V2 5.3): first `status: due`, then `passed`, with `exit_code` or `error`; a trial's outcome. Logged before any label reads it | a failed citation or falsifier withdraws its record, unless the user affirmed it (then it is advice); a passing check never grounds |
 | trial | runner | `record_id`, `arm` (treated or withheld), `q`, `coin` (the draw from `sha256(session, record)`), logged before the session's packet is built | none |
 
 Grounding weights per kind live in `rka_memory/default.yaml` (`weights`). A kind with no weight never grounds. Model-authored events never ground, whatever the link says.

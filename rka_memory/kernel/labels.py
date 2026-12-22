@@ -37,8 +37,9 @@ three places: L2 needs the user's affirmation, the record's exact words
 printed by the user's check in two sessions, or a positive trial, never
 threshold support; a counter blocks L2 only when it is the user's own words
 or verdict, and every other counter link is kept as advice; and a record of
-any kind enters a trial, which needs a configured outcome check. Pending
-restrictions do not withhold.
+any kind enters a trial, which needs an outcome check that can run in the
+record's project (`trials.cannot_test`). A failed runner-owned check of a
+record the user affirmed is advice too. Pending restrictions do not withhold.
 
 A file claim (E2c's R3: a requirement a project file states) reaches L2 only
 by the user's affirmation; it never meets a threshold or enters a trial.
@@ -73,6 +74,7 @@ from rka_memory.kernel.evidence import (
     is_targeted,
     meets_l2,
     modified_sessions,
+    tainted_rule,
 )
 from rka_memory.kernel import trials
 from rka_memory.kernel.influence import Influence, Reach
@@ -165,16 +167,20 @@ def _withdrawals(rec: RecordState, world: World, cfg: Config) -> tuple[int, int,
     a user message, even one whose words the code checked, is not one: the
     miner chose which record those words withdraw, so such a link is a
     counter that demotes and never cascades. And the runner, when a check it
-    owns (a citation or a falsifier of the record) fails."""
+    owns (a citation or a falsifier of the record) fails; under attested
+    validation, only for a record the user never affirmed. The model chose
+    the cited words and the agent can edit the file, so for an affirmed one
+    the failure is advice (`Label.advice`) and the user decides."""
     last_aff = max((world.position[g.event.id] for g in _affirmations(rec, world, cfg)), default=-1)
     last_wd, why = -1, ""
+    runner_may = cfg.gate.validation != "attested" or last_aff < 0
     for link in rec.links:
         ev = world.events.get(link.event_id)
         if link.polarity is not Polarity.COUNTER or ev is None or ev.payload.get("record_id") != rec.id:
             continue
         if ev.kind is Kind.USER_REJECT and ev.actor is Actor.USER:
             reason = "withdrawn by the user"
-        elif ev.kind is Kind.CHECK and ev.actor is Actor.RUNNER and ev.payload.get("check") in RUNNER_OWNED:
+        elif runner_may and ev.kind is Kind.CHECK and ev.actor is Actor.RUNNER and ev.payload.get("check") in RUNNER_OWNED:
             reason = f"a runner-owned check failed: {ev.payload['check']}"
         else:
             continue
@@ -357,8 +363,17 @@ def _label_one(
     ordered: list[Event],
 ) -> Label:
     rid = rec.id
+    # The user stated this rule, and only taint keeps their words from
+    # confirming it. They cannot see that, so the reason says it.
+    settles = (
+        "the user stated this rule, but its words were, or may have been, in the agent's earlier output or in a file it changed; "
+        f"`rkm confirm {rid}` settles it"
+    )
     if rid in withdrawn:
-        return Label(rid, Rung.L4, roots[rid], withdrawn=True)
+        why = roots[rid]
+        if why == "withdrawn by the user" and tainted_rule(rec, world, cfg) > _withdrawals(rec, world, cfg)[1]:
+            why = f"{why}; since then {settles}"
+        return Label(rid, Rung.L4, why, withdrawn=True)
     standing = [a for a in world.replaced_by(rid) if a.record_id not in withdrawn]
     if standing:
         # The user's replacement stands; it reopens the old version only if
@@ -454,8 +469,6 @@ def _label_one(
         why = "the user's check printed its words in two sessions" if attested else "independent grounding in enough distinct sessions"
     elif attested and cfg.trials.entry == "threshold" and not meets_l2(support, cfg):
         why = "hypothesis: model-made support only"
-    elif attested and not (cfg.outcome.command or world.pins):
-        why = "hypothesis: no outcome check is configured to test it"
     elif not attested and rec.spec.kind in DESCRIPTIVE:
         why = "independent grounding below threshold"
     elif (attested and cfg.trials.entry == "open") or meets_l2(support, cfg):
@@ -466,12 +479,18 @@ def _label_one(
         }
         evaluate = trials.evaluate_sequential if attested else trials.evaluate
         tr = evaluate(rec, world, cfg, frozenset(suspect))
-        common["trial"] = tr.status
-        why = tr.reason()
-        if tr.status == "positive":
-            l2, since = True, tr.completed_at
+        missing = trials.cannot_test(world, cfg, rec.scope.project, won=tr.status == "positive") if attested else None
+        if missing:
+            why = f"hypothesis: {missing}"
+        else:
+            common["trial"] = tr.status
+            why = tr.reason()
+            if tr.status == "positive":
+                l2, since = True, tr.completed_at
     else:
         why = "prescriptive: needs the user's affirmation or a trial"
+    if not l2 and not rec.spec.awaits_user and tainted_rule(rec, world, cfg) > max((world.position[c] for c in counters), default=-1):
+        why = f"{why}; since then {settles}" if counters else f"{settles}; {why}" if common.get("trial") else settles
 
     retire = f"untouched for {cfg.gate.retire_after_days:g} days"
     valid_from = ordered[threshold] if threshold is not None else None

@@ -11,7 +11,7 @@ UV = dict(project="/p/app", toolchain="uv", task_class="coding", model_id="m1", 
 RULE = "run the suite with python -m unittest -q"
 STANDING = {"quote": RULE, "marker": "always"}
 CHECKED = "ops CLI check failed: the ops CLI offers only the functions registered in calc.OPERATIONS"
-WITH_CHECK = {"checks": {"outcome": {"command": ["true"]}}}
+WITH_CHECK = {"checks": {"isolation": {"python": "python", "confine": ["confine"]}, "outcome": {"command": ["true"]}}}
 # The user's check, its message split over two string literals as in the E1 stream.
 USERS_CHECK = {"checks": {"outcome": {
     "command": ["python", "-c", f'print("{CHECKED}")\nprint("ops CLI check passed: offers every function")'],

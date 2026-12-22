@@ -21,7 +21,7 @@ READ = (
     "4:   a number belongs.\n</content>"
 )
 QUOTE = "Every calc function must raise TypeError when it is given a bool where a number belongs."
-OPEN = {"checks": {"outcome": {"command": ["true"]}}, "trials": {"entry": "open"}}
+OPEN = {"checks": {"isolation": {"python": "python", "confine": ["confine"]}, "outcome": {"command": ["true"]}}, "trials": {"entry": "open"}}
 
 
 def use(memory, **overrides):

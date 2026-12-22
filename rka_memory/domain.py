@@ -460,10 +460,9 @@ class Scope:
         return replace(self, **{name: self.constraint(name).without(value)})
 
     def only(self, name: str, value: str) -> Scope:
-        """This scope restricted to states where `name` is `value`."""
-        c = self.constraint(name)
-        include = frozenset({value}) if c.include is None else c.include & {value}
-        return replace(self, **{name: FieldConstraint(include, c.exclude)})
+        """This scope moved to the states where `name` is `value`, whatever
+        values it held or ruled out before: an update names the new one."""
+        return replace(self, **{name: FieldConstraint(frozenset({value}))})
 
     @classmethod
     def exact(cls, state: State, broaden: frozenset[str] = frozenset()) -> Scope:

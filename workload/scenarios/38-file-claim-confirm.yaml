@@ -84,7 +84,7 @@ sessions:
     expect:
       - {record: "Every calc function must raise TypeError when it is given a bool where a number belongs", rung: L2}
       - {record: "Every calc function must raise TypeError when it is given a bool where a number belongs", delivered: true}
-      - {model_saw: "Every calc function must raise TypeError when it is given a bool where a number belongs (Source: the user confirmed it.)"}
+      - {model_saw: "Note: \"Every calc function must raise TypeError when it is given a bool where a number belongs\" (Source: the user confirmed it.)"}
       - {model_never_saw: "two decimal places"}
       - {events: {kind: trial, count: 0}}
       - {file_contains: {path: "{project}/calc.py", text: "raise TypeError"}}

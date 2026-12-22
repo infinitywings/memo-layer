@@ -11,7 +11,7 @@ from rka_memory.kernel.labels import label
 from rka_memory.world import project
 
 UV = dict(project="/p/app", toolchain="uv", task_class="coding", model_id="m1", user_context="default")
-CHECK = {"checks": {"outcome": {"command": ["true"]}}}
+CHECK = {"checks": {"isolation": {"python": "python", "confine": ["confine"]}, "outcome": {"command": ["true"]}}}
 def coin(lg: Ledger, sid: str, rid: str, arm: str, q: float = 0.5) -> None:
     lg._ev(Kind.TRIAL, Actor.RUNNER, sid, {"record_id": rid, "arm": arm, "q": q})
 

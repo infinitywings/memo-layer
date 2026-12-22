@@ -118,6 +118,6 @@ def test_server_registers_exactly_the_five_memory_tools():
 def test_a_session_id_the_model_names_counts_only_while_that_session_runs(gated):
     server.packet(gated, state=UV, session_id="s9")
     gated.append(Event.new(Kind.SESSION_END, Actor.RUNNER, "s9", {}))
-    server.packet(gated, state=UV, session_id="s9")
-    server.packet(gated, state=UV, session_id="made-up")
+    server.packet(gated, state=UV, session_id="s9", detect=lambda m: State(**UV))
+    server.packet(gated, state=UV, session_id="made-up", detect=lambda m: State(**UV))
     assert [d.event.session_id for d in gated.world().deliveries[-3:]] == ["s9", "mcp", "mcp"]

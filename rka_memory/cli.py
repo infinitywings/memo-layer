@@ -433,7 +433,7 @@ def cmd_doctor(args) -> int:
 def cmd_mcp(args) -> int:
     from rka_memory.mcp import server
 
-    server.main()
+    server.main(project_from_agent=args.project_from_agent)
     return 0
 
 
@@ -546,7 +546,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--once", action="store_true")
     s.set_defaults(fn=cmd_jobs)
 
-    sub.add_parser("mcp", help="run the MCP server (stdio)").set_defaults(fn=cmd_mcp)
+    s = sub.add_parser("mcp", help="run the MCP server (stdio)")
+    s.add_argument("--project-from-agent", action="store_true",
+                   help="serve the project the agent names, for an agent whose sessions are not recorded (Antigravity)")
+    s.set_defaults(fn=cmd_mcp)
     sub.add_parser("doctor", help="whether the memory is working, in counts and times; no record or session content").set_defaults(
         fn=cmd_doctor
     )

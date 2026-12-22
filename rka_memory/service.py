@@ -11,7 +11,7 @@ from typing import Any
 from rka_memory import config as config_mod
 from rka_memory import notepad, relations
 from rka_memory.config import Config
-from rka_memory.domain import Actor, Event, Kind, Polarity, State, clock_now, derived_id
+from rka_memory.domain import Actor, Event, FieldConstraint, Kind, Polarity, State, clock_now, derived_id
 from rka_memory.kernel import views
 from rka_memory.kernel import trials
 from rka_memory.kernel.evidence import applicable, counted, inside, statement
@@ -77,11 +77,15 @@ class Memory:
         exclude: frozenset[str] = frozenset(),
         arm: str | None = None,
         world: World | None = None,
+        on_trial: bool = True,
     ) -> views.View:
         """Render the packet for `state` and log exactly which records it
         delivered and the hash of the text the agent received. A budget ranks
         records about the project's recent anchors first; a prompt's packet
-        also ranks those about what this session has touched or named."""
+        also ranks those about what this session has touched or named.
+        `on_trial` off: the caller does not know which session it serves, so
+        no record on trial is delivered and no coin is tossed; one could hand
+        a session the record its own coin withheld."""
         now = now or clock_now()
         world = world or self.world()
         arm = arm or views.arm_for(now.astimezone().date(), self.cfg)
@@ -91,7 +95,7 @@ class Memory:
             if channel != "session_start":
                 anchors |= world.session(session_id).anchors
         labels = label(world, self.cfg, now)
-        treated = self._trial_arms(world, labels, state, session_id) if arm == "gated" else ()
+        treated = self._trial_arms(world, labels, state, session_id) if arm == "gated" and on_trial else ()
         view = views.packet(
             world,
             labels,
@@ -134,7 +138,11 @@ class Memory:
         """Log a coin for each trial candidate that applies to the session,
         before the packet is built, and return the treated ones. A coin
         already logged in the session is reused, so every packet of one
-        session sees the same arms."""
+        session sees the same arms. Under attested validation a session the
+        user's check cannot judge tosses no coin and gets no candidate."""
+        here = FieldConstraint(frozenset({state.project}))
+        if self.cfg.gate.validation == "attested" and (not state.project or trials.cannot_test(world, self.cfg, here)):
+            return ()
         logged = {
             str(ev.payload.get("record_id")): str(ev.payload.get("arm"))
             for ev in world.trials if ev.session_id == session_id
@@ -271,6 +279,8 @@ class Memory:
                 status = "counted"
             elif link.event_id in set_aside:
                 status = f"set aside: {set_aside[link.event_id]}"
+            elif link.event_id in lab.advice:
+                status = "advice for the user: it does not move the record"
             elif link.event_id in in_scope:
                 status = "before the last affirmation"
             else:
