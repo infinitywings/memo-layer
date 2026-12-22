@@ -39,7 +39,7 @@ E0b, E0d and E1 came before the documents began. Their scripts are `scripts/e0b_
 - [LEDGER.md](LEDGER.md), the event schema. [GRAPH.md](GRAPH.md), the memory as a graph. [WORKLOAD.md](WORKLOAD.md), the stream format.
 - [PROMPT_AUTHORSHIP.md](PROMPT_AUTHORSHIP.md), who wrote a prompt in SDK use.
 - [EXTERNAL_REVIEW_1.md](EXTERNAL_REVIEW_1.md), an outside review and its prompt.
-- [RESEARCH_REPORT.md](RESEARCH_REPORT.md) and its Chinese version, the first literature report. Later literature passes are in `reports/` and `research_notes/`.
+- The literature passes are in `reports/` and `research_notes/`.
 - [DEV_ENV_PLAN.md](DEV_ENV_PLAN.md), the container environment. [MACAPP.md](MACAPP.md), a proposal.
 - `PAPER_OUTLINE.md`, the outline of a paper, kept out of git on purpose while the venue is undecided (a double-blind venue may not allow it in a public repository).
 

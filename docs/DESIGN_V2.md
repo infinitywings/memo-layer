@@ -4,7 +4,7 @@
 
 **Scope**: v2 replaces the core of the prototype (projection, validity engine, propagation, packet builder, skill export) with one model, instead of extending it rule by rule. The adapters, the miner's prompting and the workload harness carry over. The research host is dsh; Section 8.4 states what holds on Claude Code.
 
-**Evidence base**: `reports/Immutable graph memory foundations.md` and its notes in `research_notes/不可变图记忆 理论与系统调研/`; the earlier survey `reports/智能体记忆 验证门控 相关工作.md`; `docs/RESEARCH_REPORT.md` Section 3; the design review in RKA `jrn_01M7BHCW4TPV9AXAGA5WX6YZKB`. Most 2026 agent-memory work cited is preprint-only, read once, with no code inspected; comparative claims below are stated with that limit.
+**Evidence base**: `reports/Immutable graph memory foundations.md` and its notes in `research_notes/不可变图记忆 理论与系统调研/`; the earlier survey `reports/智能体记忆 验证门控 相关工作.md`; the design review in RKA `jrn_01M7BHCW4TPV9AXAGA5WX6YZKB`. Most 2026 agent-memory work cited is preprint-only, read once, with no code inspected; comparative claims below are stated with that limit.
 
 ---
 
