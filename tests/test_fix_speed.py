@@ -37,6 +37,14 @@ UV = dict(project="/p/app", toolchain="uv", model_id="m1", user_context="default
 CHECK = {"checks": {"outcome": {"command": ["true"], "messages": [MESSAGE]}, "isolation": {"python": "/usr/bin/python3", "confine": ["true"]}}}
 
 
+@pytest.fixture(autouse=True)
+def no_log_of_the_user(monkeypatch):
+    """These tests write whole logs, each where its config says. RKA_MEMORY_DIR
+    in the shell that runs them would send every one to the user's own."""
+    monkeypatch.delenv("RKA_MEMORY_DIR", raising=False)
+    monkeypatch.delenv("RKA_MEMORY_CONFIG", raising=False)
+
+
 # 1. What a hook reads.
 
 
