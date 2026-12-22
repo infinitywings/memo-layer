@@ -252,6 +252,9 @@ class Run:
     def sandbox(self) -> dict[str, Any]:
         return {"enabled": True, "autoAllowBashIfSandboxed": True, "allowUnsandboxedCommands": False}
 
+    def plugins(self) -> list[Path]:
+        return [self.plugin] if self.gated else []
+
     async def agent(self, prompt: str, log: Path) -> dict[str, Any]:
         from claude_agent_sdk import ClaudeAgentOptions, HookMatcher, query
         from claude_agent_sdk.types import AssistantMessage, HookEventMessage, ResultMessage, SystemMessage, TextBlock, ToolUseBlock
@@ -261,7 +264,7 @@ class Run:
             system["append"] = NATIVE_LINE
         options = ClaudeAgentOptions(
             model=self.model, cwd=str(self.project), setting_sources=["project"], system_prompt=system,
-            plugins=[{"type": "local", "path": str(self.plugin)}] if self.gated else [],
+            plugins=[{"type": "local", "path": str(p)} for p in self.plugins()],
             permission_mode="default", allowed_tools=self.allowed(), sandbox=self.sandbox(),
             hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[self.fence()])]},
             include_hook_events=True, max_turns=80, env=self.env())
