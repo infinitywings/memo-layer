@@ -13,7 +13,8 @@ are taken only while all they rest on is as it was:
   line edited, removed, cut short or put in anywhere among them changes. What
   was added after those bytes does not matter: taint looks only backward;
 - every file of the content store those bytes name is the same file, or is
-  still missing;
+  still missing (an answer given while one that is there did not open, as
+  when a process has too many files open, is never kept);
 - no session that had not started by then has started since, because an event
   counts in the project its session says it runs in;
 - the code that worked them out is this code.
@@ -41,17 +42,26 @@ from rka_memory.world import World
 
 NAME = "taint-cache.json"
 STORED = (*taint.STORED_TEXT, *taint.MARKS)
-# The modules an answer rests on.
+# The modules an answer rests on, beside this one.
 DECIDING = (domain, fingerprint, world_module, taint, jsonl)
 
 
-def _code() -> str:
-    """The code an answer rests on. Python is part of it: what it calls a
-    lower-case letter changes between versions."""
+def _code() -> str | None:
+    """The code an answer rests on, or None when it cannot be read, and then no
+    answer is kept or taken. Python is part of it: what it calls a lower-case
+    letter changes between versions."""
     digest = hashlib.sha256(sys.version.encode())
-    for module in DECIDING:
-        digest.update(Path(str(module.__file__)).read_bytes())
+    try:
+        for file in (__file__, *(str(module.__file__) for module in DECIDING)):
+            digest.update(Path(file).read_bytes())
+    except OSError:
+        return None
     return digest.hexdigest()
+
+
+# Read as the modules are loaded. An MCP server or a miner can outlive an
+# update of rka-memory, and then the files on disk are not the code it runs.
+CODE = _code()
 
 
 def _store(world: World, blobs: Path, start: int = 0) -> list[str]:
@@ -98,6 +108,8 @@ class Recall:
 
     def load(self, world: World) -> dict[str, bool]:
         self.look(world)
+        if CODE is None:
+            return {}
         try:
             with open(self.dir / NAME, "rb") as fh:
                 st = os.fstat(fh.fileno())
@@ -107,7 +119,7 @@ class Recall:
             size, revision, answers = kept["bytes"], kept["events"], kept["answers"]
             waited = [world.sessions.get(s) for s in kept["unplaced"]]
             holds = (
-                kept["code"] == _code()
+                kept["code"] == CODE
                 and hashlib.sha256(memoryview(self.log.data)[:size]).hexdigest() == kept["log"]
                 and _digest(self.store[:revision]) == kept["store"]
                 and all(s is not None and s.started is None for s in waited)
@@ -121,7 +133,7 @@ class Recall:
         Best effort: a full disk costs the next hook time, and must not cost
         this one its work."""
         held = taint.answers(world, self.dir / "blobs")
-        if not held.searched or not self.log.data.endswith(b"\n"):
+        if not held.searched or held.unread or CODE is None or not self.log.data.endswith(b"\n"):
             return
         held.searched = False
         self.look(world)
@@ -129,7 +141,7 @@ class Recall:
             return  # a file came, went or changed during the search
         with contextlib.suppress(OSError):
             kept = {
-                "code": _code(),
+                "code": CODE,
                 "bytes": len(self.log.data),
                 "events": world.revision,
                 "log": hashlib.sha256(self.log.data).hexdigest(),

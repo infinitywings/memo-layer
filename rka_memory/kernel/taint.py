@@ -46,11 +46,16 @@ def _strings(value: object) -> list[str]:
     return []
 
 
-def _read(blobs: Path, digest: str) -> bytes | None:
+def _read(blobs: Path, digest: str, unread: list[str]) -> bytes | None:
+    """A file of the content store, or None without one. `unread` gets the
+    name of one that is there and could not be read."""
+    path = os.path.join(blobs, digest)
     try:
-        with open(os.path.join(blobs, digest), "rb", buffering=0) as fh:
+        with open(path, "rb", buffering=0) as fh:
             return fh.read()
     except (OSError, ValueError):
+        if os.path.isfile(path):
+            unread.append(digest)
         return None
 
 
@@ -59,22 +64,22 @@ def named(ev: Event, fields: tuple[str, ...]) -> list[str]:
     return [digest for name in fields if (digest := ev.payload.get(name)) and isinstance(digest, str)]
 
 
-def _text(ev: Event, blobs: Path | None) -> str:
+def _text(ev: Event, blobs: Path | None, unread: list[str]) -> str:
     """Every string of the event and every text it keeps in the content
     store, by the hashes the log names. Content-addressed, so a label stays a
     function of the log and the store it points to."""
     out = _strings(ev.payload)
     if blobs is not None:
-        kept = [_read(blobs, digest) for digest in named(ev, STORED_TEXT)]
+        kept = [_read(blobs, digest, unread) for digest in named(ev, STORED_TEXT)]
         out += [data.decode("utf-8", errors="replace") for data in kept if data is not None]
     return " ".join(out)
 
 
-def _marks(ev: Event, blobs: Path | None) -> frozenset[bytes] | None:
+def _marks(ev: Event, blobs: Path | None, unread: list[str]) -> frozenset[bytes] | None:
     """The marks of a file whose content may not be copied, or None when the
     event names none that can be read."""
     digests = named(ev, MARKS)
-    data = _read(blobs, digests[0]) if blobs is not None and digests else None
+    data = _read(blobs, digests[0], unread) if blobs is not None and digests else None
     return None if data is None else fingerprint.read(data)
 
 
@@ -108,6 +113,9 @@ class Answers:
     recalled: dict[str, bool] | None = None
     # The log was searched here, so there is something new to keep.
     searched: bool = False
+    # Files of the content store that are there and could not be read: what was
+    # answered without them holds for this process alone.
+    unread: list[str] = field(default_factory=list)
 
     def all(self) -> dict[str, bool]:
         return (self.recalled or {}) | {key_of(*key): tainted for key, tainted in self.found.items()}
@@ -154,7 +162,7 @@ def taint(world: World, quote: str, before: Event, blobs: Path | None = None) ->
             if held.recall is not None:
                 held.recall.look(world)
             asked = {key: before} | {k: ev for k, ev in _quoted(world) if k not in held.found and key_of(*k) not in held.recalled}
-            held.found |= _search(world, asked, blobs)
+            held.found |= _search(world, asked, blobs, held.unread)
             held.unplaced, held.searched = unplaced(world), True
     return held.found[key]
 
@@ -181,7 +189,9 @@ def _inner_word(words: str) -> str | None:
     return max(words.split(" ")[1:-1], key=len, default=None)
 
 
-def _search(world: World, asked: dict[tuple[str, str], Event], blobs: Path | None) -> dict[tuple[str, str], bool]:
+def _search(
+    world: World, asked: dict[tuple[str, str], Event], blobs: Path | None, unread: list[str]
+) -> dict[tuple[str, str], bool]:
     """Taint for each quote, in one pass over what the agent did: a text is
     read once, and held only against the quotes that share a word with it."""
     shown = []  # (position, project, event) of what may hold the agent's words
@@ -191,7 +201,7 @@ def _search(world: World, asked: dict[tuple[str, str], Event], blobs: Path | Non
         if ev.kind not in AGENT_CONTENT or integrity(ev) is not Integrity.AGENT:
             continue
         at, project = world.position[ev.id], _project(world, ev)
-        marks = _marks(ev, blobs)
+        marks = _marks(ev, blobs, unread)
         if ev.payload.get("unstored") or (marks is None and MARKS[0] in ev.payload):
             unknown.setdefault(project, at)
         if marks is not None:
@@ -229,7 +239,7 @@ def _search(world: World, asked: dict[tuple[str, str], Event], blobs: Path | Non
     for at, project, ev in shown:
         if at >= (everywhere if project is None else max(until.get(project, -1), anywhere)):
             continue
-        parts = _text(ev, blobs).lower().split()
+        parts = _text(ev, blobs, unread).lower().split()
         close = [words for word in telling.intersection(parts) for words in by_word[word]]
         if close or short:
             text = " ".join(parts)

@@ -589,6 +589,47 @@ def test_answers_from_other_code_or_another_user_are_passed_over(stated, monkeyp
     assert by_recall(stated.home, stated.clock)["r1"].valid
 
 
+@pytest.mark.parametrize("module", recall.DECIDING, ids=lambda module: module.__name__)
+def test_answers_name_the_code_that_ran_not_the_code_on_disk(stated, monkeypatch, tmp_path, module):
+    """A process that was running when rka-memory was updated, as an MCP
+    server or a miner may be, still has the old code. Its answers must not
+    pass for those of the new."""
+    code = json.loads(kept(stated.home).read_text())["code"]
+    updated = tmp_path / "updated.py"
+    updated.write_text(Path(module.__file__).read_text() + "\n# fixed\n")
+    monkeypatch.setattr(module, "__file__", str(updated))
+    kept(stated.home).unlink()
+    assert by_recall(stated.home, stated.clock)["r1"].valid
+    assert json.loads(kept(stated.home).read_text())["code"] == code
+
+
+def test_code_that_cannot_be_read_keeps_no_answer_and_stops_no_hook(stated, monkeypatch):
+    with monkeypatch.context() as patch:
+        patch.setattr(recall, "__file__", "/nowhere/recall.pyc")
+        assert recall._code() is None
+    monkeypatch.setattr(recall, "CODE", None)
+    forged = json.loads(kept(stated.home).read_text())
+    kept(stated.home).write_text(json.dumps({**forged, "code": None, "answers": dict.fromkeys(forged["answers"], True)}))
+    assert by_recall(stated.home, stated.clock)["r1"].valid
+    kept(stated.home).unlink()
+    assert by_recall(stated.home, stated.clock)["r1"].valid and not kept(stated.home).exists()
+
+
+def test_an_answer_given_without_a_stored_file_that_is_there_is_not_kept(stated, monkeypatch):
+    """The words are in what the agent's command printed, and this process
+    could not open the file. The next one can."""
+    stored_file_changed(stated)
+    kept(stated.home).unlink()
+
+    def too_many(*args, **kwargs):
+        raise OSError(24, "Too many open files")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(taint, "open", too_many, raising=False)
+        by_recall(stated.home, stated.clock)
+    assert not by_recall(stated.home, stated.clock)["r1"].valid
+
+
 def test_a_disk_that_takes_no_file_costs_no_label(stated, monkeypatch):
     kept(stated.home).unlink()
 
