@@ -2,7 +2,8 @@
 
 A hook never breaks the agent and the miner runs in the background, so a
 failure of either is invisible. Both leave a trace here, `doctor` prints it,
-and the next session start says it in one line, once a day for each cause.
+and the next session start says it in one line, once a day for each cause. So
+it does when a rule the user stated is not in force or their check cannot run.
 
 Neither may show what a session or a model said: the agent may run `doctor`.
 A cause is therefore a phrase from this file, an exception's type or the
@@ -22,6 +23,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from rka_memory.config import Config
+from rka_memory.domain import DELIVERABLE, OUTCOME_CHECK, Event, Kind
+from rka_memory.kernel import views
+from rka_memory.ledger.checks import cannot_run
+from rka_memory.miner.dedup import in_users_words
+from rka_memory.world import World
 
 if TYPE_CHECKING:
     from rka_memory.miner.miner import MineResult
@@ -146,8 +152,35 @@ def miner_last(cfg: Config) -> tuple[str | None, str | None]:
     return (when, failure if isinstance(failure, str) else None) if isinstance(when, str) else (None, None)
 
 
-def _troubles(log_dir: Path, cfg: Config | None, failed: str | None, told: dict[str, Any]) -> dict[str, str]:
-    """What is wrong now, by cause."""
+def _did_not_run(world: World, last: Event | None) -> bool:
+    """The project's last check failed with an error of its own and printed
+    nothing: an interpreter that is gone, a sandbox the system refuses."""
+    if last is None or last.payload.get("passed") is not False or not last.payload.get("error"):
+        return False
+    return not any(e.kind is Kind.TOOL_RESULT and e.payload.get("tool") == OUTCOME_CHECK and world.before(last.id, e.id)
+                   for e in world.session(last.session_id).events)
+
+
+def in_log(memory: Memory, world: World, project: str | None) -> dict[str, str]:
+    """What the log says is not working for the user, by cause and in counts:
+    rules they stated that are not in force, said once after each change, and
+    a check of theirs that cannot run in `project`."""
+    cfg, out = memory.cfg, {}
+    held = not cfg.mistakes and any(r.rung not in DELIVERABLE and in_users_words(r, world) for r in world.records.values())
+    rules = views.unsettled(world, memory.labels(world), cfg) if held else []
+    moved = max((m.ts for rid in rules for m in world.records[rid].history[-1:]), default="")
+    if moved > str(_read(cfg.ledger_dir / TOLD).get("rules") or ""):
+        s, are, them = ("", "is", "it") if len(rules) == 1 else ("s", "are", "them")
+        out["rules"] = f"{len(rules)} rule{s} you stated {are} not in force; `rka-memory status` lists {them}"
+    pin = world.pins.get(project or "")
+    if project and (cfg.outcome.command or pin and pin.payload.get("tests")):
+        if cannot_run(cfg, Path(project)) or _did_not_run(world, views.last_check(world, project)):
+            out["check"] = "your check could not run, so sessions are not being tested; `rka-memory tests status` says why"
+    return out
+
+
+def _troubles(log_dir: Path, cfg: Config | None, failed: str | None, told: dict[str, Any], found: dict[str, str]) -> dict[str, str]:
+    """What is wrong now, by cause. `found`: what the log says of it (`in_log`)."""
     out = {}
     if cfg is not None and cfg.mistakes:
         more = f", and {len(cfg.mistakes) - 1} more" if len(cfg.mistakes) > 1 else ""
@@ -162,20 +195,23 @@ def _troubles(log_dir: Path, cfg: Config | None, failed: str | None, told: dict[
         failure = miner_last(cfg)[1]
         if failure:
             out["miner"] = f"the miner failed ({failure}), so nothing is learned from past sessions"
-    return out
+    return out | found
 
 
-def notice(log_dir: Path, cfg: Config | None, failed: str | None = None, now: datetime | None = None) -> str | None:
+def notice(
+    log_dir: Path, cfg: Config | None, failed: str | None = None, now: datetime | None = None, found: dict[str, str] | None = None
+) -> str | None:
     """The line a session start shows the user: what stopped working since it
-    last said so, at most once a day for each cause. `failed` is what stopped
+    last said so, at most once a day for each cause, but for the user's rules,
+    which `in_log` names only when one changed. `failed` is what stopped
     the session start's own hook. When the disk is full it cannot remember
     what it said, and says it again."""
     now = now or datetime.now(UTC)
     try:
         told = _read(log_dir / TOLD)
         fresh = {
-            cause: words for cause, words in _troubles(log_dir, cfg, failed, told).items()
-            if str(told.get(cause) or "")[:10] != now.isoformat()[:10]
+            cause: words for cause, words in _troubles(log_dir, cfg, failed, told, found or {}).items()
+            if cause == "rules" or str(told.get(cause) or "")[:10] != now.isoformat()[:10]
         }
         if not fresh:
             return None

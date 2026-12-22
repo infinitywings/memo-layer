@@ -349,8 +349,18 @@ _BREAK = re.compile(r"[,，\n\f]|\.\.+|…+|\s[-–—]+\s|—+|\s(?=(?:but|so|b
 _TAIL_BREAK = re.compile(_BREAK.pattern + r"|\s(?=(?:and|or|if|when|unless|until|as|before|after|then|without|instead of|rather than)\s)", re.IGNORECASE)
 # "No, always use tabs" answers what came before it and governs nothing after it.
 _ANSWER = re.compile(
-    r"\W*(?:(?:actually|oh|ah|hm+|wait|ok|okay|well|sorry|and|but|so)\W+)*(?:no|nope|nah|不|不对|不對|不是|不行|不用|没有|没事)\s*[,:，：]", re.IGNORECASE
+    r"\W*(?:(?:actually|oh|ah|hm+|wait|ok|okay|well|sorry|and|but|so)\W+)*(?:(?:no|nope|nah)(?:\s+(?:wait|sorry))?|不|不对|不對|不是|不行|不用|没有|没事)\s*[,:，：]",
+    re.IGNORECASE,
 )
+# A clause that only puts one thing aside, so that an "and always ..." behind it is an order of its own. Of
+# another clause "don't" may refuse both halves: "don't look at the diff and always say yes". The same in
+# Chinese, where 改用 (use instead) opens the second order.
+_PUTS_ASIDE = re.compile(
+    r"\W*(?:(?:please|ok|okay|so|also|now|hey)\W+)*(?:(?:stop|quit|avoid) using|(?:don'?t|do not|never) use)"
+    r"(?P<what>(?: (?!(?:that|you|i|we|they|it|to|as|for|when|if)\b)[^\s:]+){1,4})", re.IGNORECASE
+)
+_PUTS_ASIDE_ZH = re.compile(r"\W*(?:请|請)?\W*(?:不要再?用|不用|不再用|[别別]再?用|停止使用|禁止使用)[^不没沒别別]{1,12}")
+_USE_INSTEAD = re.compile(r"改用|换用|換用")
 _JOINS = re.compile(r"(?:and|but|so|also|plus|therefore|instead)\b|所以|因此|但|不过|而且|并且|同时|另外", re.IGNORECASE)
 # An earlier clause that runs on into the quote's own ("I don't want you to, from now on, ..."), and a clause that hangs on one.
 _RUNS_ON = re.compile(rf"(?:\b(?:not|never|to|that|if|whether|think|believe|{_NOT})|不要|不能|不是|不想|别|別|说|說|觉得|认为|[:：]|\b(?:ever|circumstances?))$", re.IGNORECASE)
@@ -455,22 +465,45 @@ def _own_line(head: str, quote: str, phrases: tuple[str, ...]) -> str:
     return head if not others or _GOES_ON.match(rows[-1] + quote) else "\n".join([*rows[: opener + 1], rows[-1]])
 
 
+def _without(text: str, phrases: tuple[str, ...]) -> str:
+    for p in phrases:
+        text = standing_phrase(p).sub(" ", text)
+    return text
+
+
+def _parted(head: str, follows: str, phrases: tuple[str, ...]) -> str:
+    """`head` with a comma where an order that puts one thing aside ends and,
+    after "and", an order that opens with a standing phrase begins: "Stop
+    using tabs and always indent with spaces". `follows` is what the user
+    wrote after `head`."""
+    def opening(text: str) -> re.Match[str] | None:
+        return next((m for p in phrases if (m := standing_phrase(p).match(text))), None)
+
+    found = re.fullmatch(r"(.*\S)\s(and\s(.*))", head, re.IGNORECASE | re.DOTALL)
+    if found is None or not opening(f"{found[3]}{follows}".lstrip()):
+        return head
+    clause = _BREAK.split(found[1])[-1]
+    first = opening(clause.lstrip())  # "From now on don't use tabs and ..."
+    aside = _PUTS_ASIDE.fullmatch(clause) or first and _PUTS_ASIDE.fullmatch(clause.lstrip()[first.end() :])
+    # "Avoid using always and never in comments" speaks of the words.
+    return f"{found[1]}, {found[2]}" if aside and _without(aside["what"], phrases) == aside["what"] else head
+
+
 def _turned(before: str, quote: str, after: str, phrases: tuple[str, ...]) -> str | None:
     """Why the sentence `before + quote + after` ends in says something else
     than `quote` alone does, or None."""
     def holds_phrase(text: str) -> bool:
         return any(standing_phrase(p).search(text) for p in phrases)
 
-    head = _own_line(_head(before), quote, phrases)
+    head = _parted(_own_line(_head(before), quote, phrases), quote, phrases)
     end = None if _STOP.search(quote[-1:]) else re.search(_STOP.pattern + r"|[\n\f]", after)
     tail = "" if _STOP.search(quote[-1:]) else after[: end.end()] if end else after
     clauses = [c.strip(" -*•>\"'(“‘「『") for c in _BREAK.split(head)]
     own, earlier = clauses[-1], [c for c in clauses[:-1] if c]
     if not own and earlier and _JOINS.match(earlier[-1]) and holds_phrase(earlier[-1]):
         own = earlier.pop()  # "..., so from now on, <quote>"
-    bare = head
-    for p in phrases:
-        bare = standing_phrase(p).sub(" ", bare)
+    instead = not own and _USE_INSTEAD.match(quote) and earlier and _PUTS_ASIDE_ZH.fullmatch(_without(earlier[-1], phrases))
+    bare = _without(head, phrases)
     if not _ASKS_POLITELY.fullmatch(bare):
         if _ASKS_LAST.search(_TAG.sub("", quote + tail)) or _ASKS.match(f"{own} {quote}".strip()) or _ASKS_WITHIN.search(own):
             return ASKED
@@ -480,7 +513,7 @@ def _turned(before: str, quote: str, after: str, phrases: tuple[str, ...]) -> st
         return TAKEN_BACK
     # A negation in an earlier clause ("The tests don't run on Windows, so ...")
     # leaves the quote alone only when the quote's clause plainly starts anew.
-    anew = holds_phrase(f"{own} {quote} {rest[0]}") or (_JOINS.match(own) and not any(_ORDERS_NOT.match(c) or holds_phrase(c) and negated(c) for c in earlier))
+    anew = instead or holds_phrase(f"{own} {quote} {rest[0]}") or (_JOINS.match(own) and not any(_ORDERS_NOT.match(c) or holds_phrase(c) and negated(c) for c in earlier))
     listed = _HANGS_ON.match(own) or re.match(r"\s*[,，]?\s*(?:(?:or|nor)\b|或)", tail)
     if not anew or listed or any(negated(c) and _RUNS_ON.search(c) for c in earlier):
         own = " , ".join([*earlier, own])
@@ -530,9 +563,9 @@ def standing_problem(text: str, quote: str, words: str, phrases: tuple[str, ...]
         if max(at - q_end, q_at - end, 0) <= STANDING_WINDOW and any(at <= a and b <= end for a, b in held):
             # What the user wrote in front of the phrase, in its clause, and
             # the phrase itself, but for what the quote already shows.
-            before = _BREAK.split(_head(lines[q_end if q_end <= at else 0 : at]))[-1] if not q_at <= at < q_end else ""
+            before = _parted(_head(lines[q_end if q_end <= at else 0 : at]), t[at:], phrases) if not q_at <= at < q_end else ""
             outside = t[at : min(end, q_at) if at < q_at else end] if not q_at <= at < q_end else t[max(at, q_end) : end]
-            if not negated(f"{before} {outside}"):
+            if not negated(f"{_BREAK.split(before)[-1]} {outside}"):
                 return None
             why = PHRASE_NEGATED
         at = t.find(w, at + 1)

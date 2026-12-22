@@ -163,12 +163,18 @@ def _trial_status(world: World, arms: dict[str, str], before: int | None) -> str
     it owed a check's result ends, for this, where the next session starts. A
     session is good when its last outcome check, if any, passed and the user
     corrected nothing it did. A session whose modification check found its
-    tests changed, or that was killed so, or whose outcome check never logged
-    a result, counts against promotion: a failure if treated, a pass if
-    withheld. Decided once, when both arms hold three sessions, by a
-    one-sided Fisher test at 0.05."""
+    tests changed, or that was killed so, or whose outcome check or one of
+    whose isolation re-runs never logged a result, or whose start was logged
+    late, counts against promotion: a failure if treated, a pass if withheld.
+    Decided once, when both arms hold three sessions, by a one-sided Fisher
+    test at 0.05."""
     n = {"treated": [0, 0], "withheld": [0, 0]}
     changed = {e.session_id for e in world.checks if e.payload.get("check") == "modification" and not e.payload.get("passed")}
+    for s in world.sessions.values():
+        found = [e.payload for e in s.events if e.kind is Kind.CHECK]
+        owes = sum(p.get("isolation") == "due" for p in found) > sum(p.get("on") == "isolation" for p in found)
+        if owes or s.started is not None and s.started.payload.get("source") == "late":
+            changed.add(s.id)
     starts = sorted(world.position[s.started.id] for s in world.sessions.values() if s.started is not None)
 
     def end_of(s: Session) -> int | None:

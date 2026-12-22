@@ -227,10 +227,9 @@ def test_a_hook_killed_during_the_users_check_leaves_a_session_that_counts(memor
 
 @pytest.mark.parametrize("arm", ["treated", "withheld"])
 def test_a_resumed_session_is_scored_by_its_checks_verdict_and_not_as_cut_off(arm, memory, proj, tmp_path, spawned, capsys, user_config, monkeypatch):
-    """Through the hooks, with the two sandboxed runs replaced. The isolation
-    result has one id per session, so a resumed session that adds another
-    test is marked as owing a re-run whose result is dropped as a duplicate.
-    The verdict goes against the arm's credit for a cut-off session."""
+    """Through the hooks, with the two sandboxed runs replaced. Each end of a
+    resumed session that adds a test owes an isolation re-run and logs its
+    result. The verdict goes against the arm's credit for a cut-off session."""
     user_config(gate={"validation": "attested"}, hooks={"background": "off"}, **READY)
     mem = Memory.open()
     lg = Ledger()
@@ -256,7 +255,7 @@ def test_a_resumed_session_is_scored_by_its_checks_verdict_and_not_as_cut_off(ar
         fire(capsys, "SessionEnd", {**s, "reason": "other"})
         world = mem.world()
         found = [e.payload for e in world.sessions[sid].events if e.kind is Kind.CHECK]
-        assert (sum(p.get("isolation") == "due" for p in found), sum(p.get("on") == "isolation" for p in found)) == (n + 1, 1)
+        assert (sum(p.get("isolation") == "due" for p in found), sum(p.get("on") == "isolation" for p in found)) == (n + 1, n + 1)
         t = trials.evaluate_sequential(world.records["r_x"], world, Memory.open().cfg)
         assert getattr(t, arm) == (1, int(arm == "treated"))
 

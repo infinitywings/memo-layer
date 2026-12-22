@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING, Any
 from rka_memory.config import Config
 from rka_memory.domain import (
     GROUNDING,
+    NEGATED,
     REFUTING_KINDS,
     SCOPE_FIELDS,
     SESSION_MARKERS,
@@ -46,6 +47,7 @@ from rka_memory.domain import (
     canonical_json,
     clock_now,
     collapse,
+    negated,
     new_id,
     same_words,
     testimony,
@@ -630,6 +632,10 @@ class _Planner:
             linked = [e for e in evidence if self.link(dup, e, Polarity.SUPPORT, "duplicate candidate cited it", statement)]
             self.result.merged.append({"record_id": dup.id, "content": c.content, "evidence": linked})
             return dup.id
+        if self.world.session(self.session_id).started is None and "project" not in self.cfg.open_scope_fields:
+            # An unknown project would read as any project, and the user spoke of one.
+            self.result.dropped.append(Drop(label, "the session's start is not in the log, so its project is unknown"))
+            return None
         depends_on = []
         for d in c.depends_on:
             if d in self.world.records:
@@ -787,6 +793,18 @@ class _Planner:
                 return rec
         return None
 
+    def _moved_away(self, found: extract.Located, old: RecordState) -> bool:
+        """A refused quote still speaks against the rule it replaces: in
+        "Don't indent with tabs and always use spaces" the user left the tabs,
+        even if the check cannot tell for what. Asking or taking the words
+        back changes nothing, and neither does a quote that lost its own
+        "never" speak against a rule that says never."""
+        if found.refused != NEGATED:
+            return False
+        text = collapse(found.message.text)
+        clause = re.split(r"\band\b|[,，.;；。]", text[: text.find(collapse(found.rule.quote))])[-1]
+        return not (negated(clause) and negated(old.spec.content))
+
     def rule(self, found: extract.Located, listed: set[str]) -> str | None:
         """A rule in the user's own words: more evidence for the record that
         already holds those words, or a new record citing the message that
@@ -802,6 +820,9 @@ class _Planner:
                 self.record_link(label, link, Polarity.SUPPORT, listed, "restates a record that was not listed", statement)
             if known is named:
                 return named.id
+        if rule.replaces in listed and self._moved_away(found, self.world.records[rule.replaces]):
+            link = RecordLink(rule.replaces, event_id, "the user changed this rule")
+            self.record_link(label, link, Polarity.COUNTER, listed, "replaces a record that was not listed", {"quote": rule.quote})
         return self.candidate(
             label,
             Candidate(

@@ -54,7 +54,14 @@ def cmd_hook(args) -> int:
 def cmd_finish(args) -> int:
     from rka_memory.ledger import hooks
 
-    hooks.finish_session(_memory(), args.name)
+    # As in the hooks: a mistake in the config, saved since the session ended, must not cost it its check.
+    mem = _memory(tolerant=True)
+    try:
+        hooks.finish_session(mem, args.name)
+    except Exception:
+        # Nobody reads what a detached process prints: the next session start tells the user, as of a hook.
+        hooks.log_error(mem.cfg.ledger_dir, "SessionEnd", args.name)
+        raise
     return 0
 
 
@@ -103,14 +110,21 @@ def cmd_metrics(args) -> int:
 
 
 def cmd_status(args) -> int:
-    world = _memory().world()
+    from rka_memory.kernel.views import unsettled
+
+    mem = _memory()
+    world = mem.world()
+    waiting = set(unsettled(world, mem.labels(world), mem.cfg))
     rows = sorted(world.records.values(), key=lambda r: (-(r.rung.order if r.rung else -2), r.id))
     for r in rows:
         rung = r.rung.value if r.rung else "-"
         others = [o for o in world.wordings(r.id) if world.records[o].rung in DELIVERABLE] if r.rung not in DELIVERABLE else []
         note = f"  (in force in other words: {', '.join(others)})" if others else ""
+        note = f"  (you said this and it is not in force: `rkm confirm {r.id}` if it is your rule)" if r.id in waiting else note
         print(f"{rung:4} {r.id}  {r.spec.kind.value:10}  {printable(r.spec.content[:90])}{note}")
     print(f"\n{len(world.events)} events, {len(world.sessions)} sessions, {len(world.records)} records", file=sys.stderr)
+    if waiting:
+        print("`rka-memory explain <id>` says why a rule of yours is not in force", file=sys.stderr)
     if world.anomalies:
         print(f"{len(world.anomalies)} skipped rung changes (gate races): run `rka-memory replay`", file=sys.stderr)
     return 0
@@ -270,12 +284,14 @@ def _left_out(payload: dict, to) -> None:
 
 
 def _last_check(world, project: str) -> str:
-    """How the project's latest check ended, in one line. One that gave no
-    result is reported to no session, so the user learns the reason here. It
-    can name files the agent made, so nothing in it may move the cursor."""
+    """How the check of the project's last session ended, in one line. One
+    that gave no result is reported to no session, so the user learns the
+    reason here. It can name files the agent made, so nothing in it may move
+    the cursor."""
     from rka_memory.domain import printable
+    from rka_memory.kernel.views import last_check
 
-    last = next((e for e in reversed(world.checks) if e.payload.get("check") == "outcome" and world.state_of(e).project == project), None)
+    last = last_check(world, project)
     if last is None:
         return "last check: none yet"
     found = last.payload

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
@@ -38,6 +38,8 @@ CLI_SESSION = "cli"
 class Memory:
     cfg: Config
     ledger: JsonlLedger
+    # What a session's start found not working, for the line that tells the user (rka_memory/ledger/health.py).
+    troubles: dict[str, str] = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def open(cls, cfg: Config | None = None) -> Memory:
@@ -119,6 +121,8 @@ class Memory:
             anchors=anchors,
             treated=treated,
         )
+        if channel != "mcp":
+            view = views.since_shown(view, world, labels, self.cfg, state, session_id)
         if arm == "notepad" and channel == "session_start":
             view = replace(view, notes=notepad.render(self.cfg))
         self.append(

@@ -252,7 +252,8 @@ def load_tolerant(path: Path | None = None) -> Config:
     application's when `prompts` did not parse. The user's own check still
     runs, if its settings did parse, because a session without its result
     counts against what was learned, and a verdict the user types is still
-    recorded and applied."""
+    recorded and applied. `hooks.background` stays as the user has it: it
+    says where that check runs, and inside the hook Claude Code cuts it off."""
     try:
         return load(path)
     except Exception:  # whatever is wrong with the file, read what can be read
@@ -272,7 +273,7 @@ def load_tolerant(path: Path | None = None) -> Config:
     cfg = from_dict(good)
     # The file as a whole can fail where each part passes, as with a tab after the last key.
     mistakes = mistakes or ["the file does not load"]
-    return replace(cfg, mistakes=tuple(mistakes), arms=("none",), hooks_background="off",
+    return replace(cfg, mistakes=tuple(mistakes), arms=("none",),
                    prompts_author=cfg.prompts_author if author else "app")
 
 

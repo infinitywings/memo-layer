@@ -525,8 +525,10 @@ def audit_events(world: World, labels: Labels, now: datetime) -> list[Event]:
     """RUNG_CHANGE events that bring the projection's cached rungs to the
     labels. They are a derived audit trail for reports and history, never an
     input: the kernel does not read them, and replaying the log recomputes
-    the labels they must agree with. Ids derive from the move and its
-    evidence, so two gates racing on one ledger write the same events."""
+    the labels they must agree with. Ids derive from the move, its evidence
+    and how many moves came before it, so two gates racing on one ledger
+    write the same events, and a record rejected, confirmed and rejected
+    again moves the second time too."""
     out = []
     for rec in sorted(world.records.values(), key=lambda r: world.position[r.proposed.id]):
         lab = labels.by_id[rec.id]
@@ -544,6 +546,6 @@ def audit_events(world: World, labels: Labels, now: datetime) -> list[Event]:
         }
         if lab.rung is Rung.L3:
             payload["acceptance_check"] = rec.spec.acceptance_check
-        ev_id = derived_id("ev", "rung", rec.id, before or "", lab.rung.value, lab.reason, *payload["cause_ids"])
+        ev_id = derived_id("ev", "rung", rec.id, before or "", lab.rung.value, lab.reason, str(len(rec.history)), *payload["cause_ids"])
         out.append(Event.new(Kind.RUNG_CHANGE, Actor.RUNNER, ENGINE_SESSION, payload, id=ev_id, ts=now.isoformat()))
     return out

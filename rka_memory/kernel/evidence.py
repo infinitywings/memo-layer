@@ -37,7 +37,7 @@ from rka_memory.domain import (
     quoted,
     standing,
 )
-from rka_memory.world import RecordState, World
+from rka_memory.world import RecordState, Session, World
 
 # Events that name the one record they bear on: a miner cannot cite them for another.
 TARGETED_KINDS = (Kind.USER_CONFIRM, Kind.USER_REJECT, Kind.USER_AMEND, Kind.CHECK)
@@ -53,8 +53,9 @@ def modified_sessions(world: World, cfg: Config) -> frozenset[str]:
     write to test configuration counts in any session, even if the file was
     put back before the end: results produced while it differed prove
     nothing. So does a session owing an isolation re-run that never logged
-    its result, and one whose end left its modification check to a process
-    that has not logged it (`end_check: due`)."""
+    its result, one whose end left its modification check to a process that
+    has not logged it (`end_check: due`), and one whose start no hook saw
+    (`source: late`): nothing says how its tests stood when it began."""
     cache = world.__dict__.setdefault("_modified", {})
     if world.revision not in cache:
         checked = {ev.session_id for ev in world.checks if ev.payload.get("check") == "modification"}
@@ -62,15 +63,15 @@ def modified_sessions(world: World, cfg: Config) -> frozenset[str]:
             ev.session_id for ev in world.checks
             if ev.payload.get("check") == "modification" and not ev.payload.get("passed")
         }
-        # An isolation re-run that was due and never logged its result.
-        due = {ev.session_id for ev in world.checks if ev.payload.get("isolation") == "due"}
-        out |= due - {ev.session_id for ev in world.checks if ev.payload.get("on") == "isolation"}
+        out |= {ev.session_id for ev in world.checks if ev.payload.get("isolation") == "due" and reruns_owed(world.session(ev.session_id))}
         unchecked: set[str] = set()
         for ev in world.events.values():
             if ev.kind is Kind.SESSION_END and ev.payload.get("end_check") == "due":
                 unchecked.add(ev.session_id)
             elif ev.kind is Kind.CHECK and ev.payload.get("check") == "modification" and "on" not in ev.payload:
                 unchecked.discard(ev.session_id)
+            elif ev.kind is Kind.SESSION_START and ev.payload.get("source") == "late":
+                out.add(ev.session_id)
             if ev.kind is not Kind.FILE_WRITE:
                 continue
             path = str(ev.payload.get("path") or "")
@@ -81,6 +82,16 @@ def modified_sessions(world: World, cfg: Config) -> frozenset[str]:
         cache.clear()
         cache[world.revision] = frozenset(out)
     return cache[world.revision]
+
+
+def reruns_owed(session: Session) -> list[Event]:
+    """The session's marks of an isolation re-run that never logged a result.
+    A session resumed and ended again owes one for each end, and each result
+    answers the oldest mark: one that passed says nothing of the tests a
+    later stretch added."""
+    marks = [ev for ev in session.events if ev.kind is Kind.CHECK and ev.payload.get("isolation") == "due"]
+    results = sum(ev.kind is Kind.CHECK and ev.payload.get("on") == "isolation" for ev in session.events)
+    return marks[results:]
 
 
 @lru_cache(maxsize=64)
