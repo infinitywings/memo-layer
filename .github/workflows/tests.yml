@@ -1,0 +1,36 @@
+# The suite on the systems and Python versions the README names, and one real
+# run of the packaged sandbox (scripts/confine_check.py).
+name: tests
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  suite:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ["3.12", "3.14"]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      UV_PYTHON: ${{ matrix.python }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Install bubblewrap
+        if: runner.os == 'Linux'
+        # Ubuntu keeps a program without an AppArmor profile from making the user namespace bubblewrap needs.
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: uv sync --frozen
+      - name: The packaged sandbox, for real
+        run: uv run --frozen python scripts/confine_check.py
+      - run: uv run --frozen pytest -q -rs
