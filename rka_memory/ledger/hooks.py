@@ -853,7 +853,7 @@ def _end_and_hand_over(memory: Memory, session_id: str, ended: Event) -> None:
         ended = replace(ended, payload={**ended.payload, "end_check": "due"})
     owed = [_due(session_id, state)] if state.project and (memory.cfg.outcome.command or _has_pin(memory, state.project)) else []
     memory.append(*owed, ended)
-    with memory.ledger.exclusive("tracked"):
+    with memory.ledger.exclusive("tracked", needed=False):
         memory.append(*_late_writes(memory, session_id))
     due_id = owed[0].id if owed else None
     _write_json(pending / "_ending.json", {"session_id": session_id, "project": state.project, "end_id": ended.id, "due_id": due_id})

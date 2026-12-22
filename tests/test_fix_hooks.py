@@ -53,6 +53,7 @@ def ledger_dir(tmp_path, monkeypatch, home):
 def spawned(monkeypatch):
     calls = []
     monkeypatch.setattr(hooks, "spawn", lambda commands, log_path: calls.append(commands))
+    monkeypatch.setattr(hooks, "SPAWN_GRACE_SECONDS", 0.0)  # nothing takes up what a stubbed spawn was handed
     return calls
 
 
