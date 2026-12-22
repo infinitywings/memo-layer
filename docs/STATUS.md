@@ -53,7 +53,7 @@ E0b, E0d and E1 came before the documents began. Their scripts are `scripts/e0b_
 
 ## Running things
 
-- Tests: `uv sync`, then `uv run pytest -q`. 1399 tests. One of them calls `uv run` itself and fails where uv cannot write its cache.
+- Tests: `uv sync`, then `uv run pytest -q`. 1401 tests. One of them calls `uv run` itself and fails where uv cannot write its cache.
 - Experiments E4 to E9 run the Claude Agent SDK under the user's Claude login, with `--work` pointing outside the repository. `scripts/e6_bench.py` exports the plugin from git HEAD, so commit before a run.
 - E6 to E9 need `workload-runs/e6/clbench` (the benchmark's data) and `workload-runs/e6/repos` (clones of the two repositories). The benchmark asks that its data stay out of training corpora, so nothing under `workload-runs/` is committed and no task text is quoted in documents.
 - The research record is the RKA project `memo-rka-agent`. Nothing from this repository may write to any other RKA project.
