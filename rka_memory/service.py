@@ -197,7 +197,9 @@ class Memory:
         """Record the project's tests and test configuration as the user's,
         by content (docs/E5.md). The user's act: call it only from a path the
         user types into. A file whose content is what an agent session last
-        wrote there is left out unless the user asks for it."""
+        wrote there is left out unless the user asks for it. Pins nothing,
+        and leaves the pin there is, when no test would be pinned or a path
+        in `only` names none (`checks.NothingToPin`)."""
         from pathlib import Path
 
         from rka_memory.ledger import checks
@@ -213,7 +215,10 @@ class Memory:
                 p = Path(path)
                 if p.is_file() and p.is_relative_to(root) and hashlib.sha256(p.read_bytes()).hexdigest() == sha:
                     agents.add(p.relative_to(root).as_posix())
-        ev = Event.new(Kind.TESTS_PINNED, Actor.USER, CLI_SESSION, checks.pin_payload(root, self.cfg, only, agents))
+        payload = checks.pin_payload(root, self.cfg, only, agents)
+        if empty := checks.without_tests(payload, only, self.cfg):
+            raise checks.NothingToPin(empty, payload)
+        ev = Event.new(Kind.TESTS_PINNED, Actor.USER, CLI_SESSION, payload)
         self.append(ev)
         return ev
 

@@ -26,6 +26,13 @@ def cmd_hook(args) -> int:
     return hooks.main(args.event, sys.stdin.read(), agent=args.agent)
 
 
+def cmd_finish(args) -> int:
+    from rka_memory.ledger import hooks
+
+    hooks.finish_session(_memory(), args.name)
+    return 0
+
+
 def cmd_gate(args) -> int:
     moves = _memory().gate()
     _print([{"record_id": m.payload["record_id"], "kind": m.kind.value, **m.payload} for m in moves])
@@ -145,6 +152,7 @@ def cmd_tests(args) -> int:
     """Pin the project's tests as the user's, or show the pin (docs/E5.md)."""
     import hashlib
 
+    from rka_memory.ledger import checks
     from rka_memory.ledger import state as state_mod
 
     mem = _memory()
@@ -155,14 +163,16 @@ def cmd_tests(args) -> int:
     if args.action == "pin":
         if not _has_a_terminal():
             return 2
-        payload = mem.pin_tests(project, tuple(args.paths), include_agent_written=args.include_agent_written).payload
+        try:
+            payload = mem.pin_tests(project, tuple(args.paths), include_agent_written=args.include_agent_written).payload
+        except checks.NothingToPin as err:
+            print(f"rka-memory: nothing pinned; no test in {project} under: {', '.join(err.where)}", file=sys.stderr)
+            print("  give test files or directories by their path from the project's root; an earlier pin stands", file=sys.stderr)
+            _left_out(err.payload, sys.stderr)
+            return 1
         print(f"pinned {len(payload['files'])} files in {project}, {sum(len(t) for t in payload['tests'].values())} tests")
-        for rel in payload["left_out"]:
-            print(f"  left out, an agent session wrote it and you have not changed it: {rel}")
-        for rel in payload["too_large"]:
-            print(f"  left out, too large to keep: {rel}")
-        for rel in payload["links"]:
-            print(f"  left out, a link or a file outside the project: {rel}")
+        _left_out(payload, sys.stdout)
+        _say_if_it_cannot_run(mem.cfg, Path(project), payload, checks.try_out(mem.cfg, Path(project)))
         return 0
     pin = mem.world().pins.get(project)
     if pin is None:
@@ -174,7 +184,36 @@ def cmd_tests(args) -> int:
         now = hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
         if now != sha:
             print(f"  {'missing' if now is None else 'differs from the pin'}: {rel}")
+    _say_if_it_cannot_run(mem.cfg, Path(project), pin.payload, checks.cannot_run(mem.cfg, Path(project)))
     return 0
+
+
+def _left_out(payload: dict, to) -> None:
+    for rel in payload["left_out"]:
+        print(f"  left out, an agent session wrote it and you have not changed it: {rel}", file=to)
+    for rel in payload["too_large"]:
+        print(f"  left out, too large to keep: {rel}", file=to)
+    for rel in payload["links"]:
+        print(f"  left out, a link or a file outside the project: {rel}", file=to)
+
+
+def _say_if_it_cannot_run(cfg, project: Path, pin, why: str | None) -> None:
+    """A pin whose check cannot run looks like one that works, so say it, and
+    what turns it on. It stays off until the user writes it down: the tests
+    run code the agent wrote."""
+    from rka_memory.config import user_config_path
+
+    if not cfg.outcome.command and not pin["tests"]:
+        print("\nNo Python test is pinned: set checks.outcome.command to the command that runs your tests, or no session is checked.")
+    if why is None:
+        return
+    found = next((str(p) for name in (".venv", "venv") if (p := project / name / "bin" / "python").exists()), "/path/to/python")
+    print(f"\nThe check cannot run: {why}.")
+    print("Until it can, no session is checked. Your tests run code the agent wrote, so turning it on is your decision:")
+    print(f"put these two keys in {user_config_path()}, or change them there.\n")
+    print("checks:\n  isolation:")
+    print(f"    python: {found}   # an interpreter with pytest and your project's dependencies")
+    print("    confine: auto   # no network, no writes outside a copy of the project, your home directory hidden; or a command of your own")
 
 
 def cmd_review(args) -> int:
@@ -379,6 +418,10 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("event")
     s.add_argument("--agent", choices=["claude_code", "codex"], default="claude_code", help="whose hook payload this is")
     s.set_defaults(fn=cmd_hook)
+
+    s = sub.add_parser("finish", help="the check an ended session owes; the session-end hook starts this in the background")
+    s.add_argument("name", help="the session's directory under `ending/` in the ledger directory")
+    s.set_defaults(fn=cmd_finish)
 
     sub.add_parser("gate", help="run the validity engine and persist rung changes").set_defaults(fn=cmd_gate)
 

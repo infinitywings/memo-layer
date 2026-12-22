@@ -105,3 +105,37 @@ def failed(output: str, pin: Mapping[str, Any]) -> list[str]:
         if said in allowed and said not in out:
             out.append(said)
     return out
+
+
+def doubt(run: Mapping[str, Any], pin: Mapping[str, Any], project: str) -> str | None:
+    """Why pytest's own report of a run that ended with 0 (`checks.RUN_PINNED`)
+    does not show that the pinned tests ran, or None. Pytest decides what in a
+    pinned file is a test, and the user's pinned configuration may deselect
+    some, so what is asked is: was each pinned test file read, did every test
+    pytest took from them end, and did none fail. A skip is no failure when a
+    pinned file or an installed package asked for it; one raised in the
+    project's other code is the code under test excusing itself."""
+    files, ended = pin.get("files") or {}, run["ended"]
+
+    def own(place: str) -> bool:
+        """A file of the project the user did not pin, by its place in the
+        copy, or, where a package is installed in editable mode, in the
+        project itself, which may also hold the environment."""
+        rel = place.removeprefix(project.rstrip("/") + "/")
+        installed = place.startswith("/") and "/site-packages/" in place
+        return not installed and not rel.startswith("/") and rel not in files
+
+    def some(names: list[str]) -> str:
+        return ", ".join(names[:3]) + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+
+    if run["config"] and run["config"].startswith("/"):
+        return f"pytest took its configuration from outside the project: {run['config']}"
+    if unread := [path for path, tests in sorted((pin.get("tests") or {}).items()) if tests and path not in run["read"]]:
+        return f"pytest did not read {some(unread)}"
+    if left := [test for test in run["taken"] if test not in ended]:
+        return f"these tests did not run: {some(left)}"
+    if bad := [test for test, how in ended.items() if how == "failed"]:
+        return f"these tests failed: {some(bad)}"
+    if excused := [test for test, place in run["skipped_at"].items() if own(place)]:
+        return f"code that is not pinned skipped {some(excused)}"
+    return None

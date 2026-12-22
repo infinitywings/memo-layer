@@ -15,7 +15,9 @@ from pathlib import Path
 
 from rka_memory.config import Config
 from rka_memory.domain import Actor, Kind
+from rka_memory.ledger.checks import cannot_run
 from rka_memory.service import Memory
+from rka_memory.world import World
 
 _ERROR_HEAD = re.compile(r"^--- (\S+) (\S+)$")
 _EXCEPTION = re.compile(r"^([A-Za-z_][\w.]*(?:Error|Exception|Warning|Exit|Interrupt))\b")
@@ -46,6 +48,23 @@ def _miner(cfg: Config) -> str:
     return "auto -> none (neither the claude nor the codex CLI is on PATH)"
 
 
+def _check(cfg: Config, world: World) -> str:
+    """Whether the user's own check is set up, can run, and has: counts only.
+    What a check printed, and the names of the pinned tests, stay out."""
+    pinned = [pin for pin in world.pins.values() if pin.payload.get("tests")]
+    what = " and ".join(
+        [f"tests pinned in {len(pinned)} project{'s' if len(pinned) != 1 else ''}"] * bool(pinned)
+        + ["checks.outcome.command is set"] * bool(cfg.outcome.command)
+    )
+    if not what:
+        return "none; `rka-memory tests pin` makes tests the user wrote the check"
+    if why := cannot_run(cfg):
+        return f"{what}, but it CANNOT RUN: {why}. The user can type `rka-memory tests status` in the project to see what to add"
+    last = {e.session_id: e.payload for e in world.checks if e.payload.get("check") == "outcome"}.values()
+    passed, never = sum(p.get("passed") is True for p in last), sum("passed" not in p for p in last)
+    return f"{what}; sessions checked: {len(last)}, {passed} passed, {len(last) - passed - never} failed, {never} without a result"
+
+
 def report(memory: Memory, now: datetime | None = None) -> list[str]:
     cfg = memory.cfg
     now = now or datetime.now(UTC)
@@ -73,6 +92,7 @@ def report(memory: Memory, now: datetime | None = None) -> list[str]:
         f"ended sessions mined: {len(mined)} of {len(ended)}",
         f"records by rung: {', '.join(f'{k} {v}' for k, v in sorted(rungs.items())) or 'none'}",
         f"miner: {_miner(cfg)}",
+        f"your check: {_check(cfg, world)}",
         f"hook errors: {count}" + (f"; latest {when} in {event} ({kind or 'unknown type'})" if count else ""),
         f"guard: {'on' if cfg.hooks_guard else 'off'}",
         f"prompts: author {cfg.prompts_author}; logged {typed} typed by the user, {composed} composed by an application",
