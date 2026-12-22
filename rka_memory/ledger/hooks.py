@@ -1,7 +1,8 @@
 """Claude Code hook entrypoint: `rka-memory hook <Event>` with the payload on stdin.
 
 A hook must never break Claude Code, so `main` swallows every exception into
-`hook-errors.log` and always returns 0.
+`hook-errors.log` and always returns 0. The next session start tells the user
+(rka_memory/ledger/health.py).
 """
 
 from __future__ import annotations
@@ -26,6 +27,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from rka_memory import commands, notepad, review
+from rka_memory import config as config_mod
 from rka_memory.commands import CommandError
 from rka_memory.domain import (
     Actor,
@@ -45,9 +47,10 @@ from rka_memory.domain import (
     parse_ts,
 )
 from rka_memory.ledger import checks as runner_checks
-from rka_memory.ledger import guard, signals
+from rka_memory.ledger import guard, health, signals
 from rka_memory.ledger import state as state_mod
 from rka_memory.ledger.adapters import claude_code as adapter
+from rka_memory.ledger.jsonl import open_private
 from rka_memory.miner.miner import could_apply
 from rka_memory.service import Memory
 from rka_memory.world import World
@@ -67,7 +70,7 @@ def _cli(*args: str) -> list[str]:
 def spawn(commands: list[list[str]], log_path: Path) -> None:
     """Run `commands` one after another in a detached process."""
     log_path.parent.mkdir(parents=True, exist_ok=True)
-    with open(log_path, "a") as log:
+    with open_private(log_path) as log:
         subprocess.Popen(
             ["/bin/sh", "-c", "; ".join(shlex.join(c) for c in commands)],
             stdin=subprocess.DEVNULL,
@@ -166,7 +169,8 @@ def on_session_start(memory: Memory, payload: Mapping[str, Any]) -> Output:
     memory.append(adapter.session_start_event(payload, state, state.model_id), *changes)
     _remember_state(memory, sid, state)
     _start_checks(memory, sid, state)
-    memory.gate(session_id=sid)
+    if not memory.cfg.mistakes:
+        memory.gate(session_id=sid)
     packet = memory.deliver(sid, state, channel="session_start")
     if memory.cfg.hooks_background == "spawn":
         _spawn_catchup(memory, world, sid)
@@ -523,7 +527,6 @@ def _on_tool(memory: Memory, payload: Mapping[str, Any], *, failed: bool) -> Out
         post_hash=post_hash,
         store=lambda text: signals.store_text(text, memory.cfg),
     )
-    events = [_mark_unkept(e, memory) for e in events]
     if use.tool == "Bash":
         # dsh sends the start with the result; Claude Code's PreToolUse hook
         # stashed it. Without either, what the command wrote is unknown.
@@ -534,29 +537,30 @@ def _on_tool(memory: Memory, payload: Mapping[str, Any], *, failed: bool) -> Out
             events += _shell_snapshots(memory, payload, use.session_id, started, state_hash)
         else:
             events.append(adapter.snapshot_event(payload, None, None, False, state_hash))
-    tracked_path = _tracked_file(memory, use.session_id)
-    tracked = _read_json(tracked_path)
-    tracked = tracked if isinstance(tracked, dict) else {}
-    if use.tool == "Bash":
-        # Re-hash what the agent wrote so far: a change made by its own shell
-        # command is the agent's, and must not later be credited to the user.
-        for written, last_hash in sorted(tracked.items()):
-            now = signals.snapshot(written, memory.cfg)
-            if now != last_hash:
-                events.append(adapter.shell_write_event(payload, written, last_hash, now, state_hash))
-                tracked[written] = now
-    if path and post_hash is not None:
-        tracked[path] = post_hash
+    decision = None
     if not failed:
         decision = adapter.decision_event(payload, memory.session_state(use.session_id), memory.cfg, state_hash)
-        if decision is not None:
-            events.append(decision)
     check = _step_check(memory, use, path, pre.get("pre") if isinstance(pre, dict) and "key" in pre else _NO_ENTRY)
-    if check is not None:
-        events.append(check)
-    memory.append(*events)
-    if tracked:
-        _write_json(tracked_path, tracked)
+    tracked_path = _tracked_file(memory, use.session_id)
+    # Parallel tool calls of one session share this file. A path lost from it
+    # would later read as the user's edit, and so would a write logged in
+    # another order than the file has it: both change under one lock.
+    with memory.ledger.exclusive("tracked"):
+        tracked = _read_json(tracked_path)
+        tracked = tracked if isinstance(tracked, dict) else {}
+        if use.tool == "Bash":
+            # Re-hash what the agent wrote so far: a change made by its own shell
+            # command is the agent's, and must not later be credited to the user.
+            for written, last_hash in sorted(tracked.items()):
+                now = signals.snapshot(written, memory.cfg)
+                if now != last_hash:
+                    events.append(adapter.shell_write_event(payload, written, last_hash, now, state_hash))
+                    tracked[written] = now
+        if path and post_hash is not None:
+            tracked[path] = post_hash
+        memory.append(*(_mark_unkept(e, memory) for e in (*events, decision, check) if e is not None))
+        if tracked:
+            _write_json(tracked_path, tracked)
     if stash:
         stash.unlink(missing_ok=True)
     return None
@@ -566,25 +570,38 @@ _NO_ENTRY = object()
 
 
 def _mark_unkept(ev: Event, memory: Memory) -> Event:
-    """A written file too large for the content store: taint cannot read it,
-    so it says so and counts as unknown content (DESIGN_V3 3.2)."""
+    """A written file whose content is not in the store: a `.env` file leaves
+    its marks, and one too large counts as unknown content, because taint
+    cannot read it (DESIGN_V3 3.2)."""
     sha = ev.payload.get("post_hash")
     if ev.kind is not Kind.FILE_WRITE or not isinstance(sha, str) or sha == signals.ABSENT or signals.stored(sha, memory.cfg):
         return ev
-    return replace(ev, payload={**ev.payload, "unstored": True})
+    path = str(ev.payload.get("path") or "")
+    now, marks = signals.marked(path, memory.cfg) if signals.env_file(path) else (sha, None)
+    marks = marks if now == sha else None
+    return replace(ev, payload={**ev.payload, **({"marks": marks} if marks else {"unstored": True})})
 
 
 def _shell_snapshots(memory: Memory, payload: Mapping[str, Any], session_id: str, started_ns: int, state_hash: str) -> list[Event]:
     """Every file in the project a shell command left changed, kept for
-    taint; past the walk's caps, one event saying the rest is unknown."""
+    taint; past the walk's caps, one event saying the rest is unknown. A
+    `.env` file or one git ignores leaves only its marks, and a project that
+    is the home directory is not walked: what changes there is every
+    program's."""
     project = memory.session_state(session_id).project
-    if not project:
+    if not project or signals.holds_home(Path(project)):
         return [adapter.snapshot_event(payload, None, None, False, state_hash)]
-    changed, complete = signals.changed_since(Path(project), started_ns)
+    changed, complete = signals.changed_since(Path(project), started_ns, memory.cfg.ledger_dir)
+    private = signals.private_files(Path(project), changed)
     out = []
     for path in changed:
-        sha = signals.snapshot(path, memory.cfg)
-        out.append(adapter.snapshot_event(payload, str(path), sha, signals.stored(sha, memory.cfg), state_hash))
+        try:
+            sha, marks = signals.marked(path, memory.cfg) if path in private else (signals.snapshot(path, memory.cfg), None)
+        except OSError:  # not readable by this user
+            sha, marks = None, None
+        kept = marks is not None or (sha is not None and signals.stored(sha, memory.cfg))
+        ev = adapter.snapshot_event(payload, str(path), sha, kept, state_hash)
+        out.append(replace(ev, payload={**ev.payload, "marks": marks}) if marks else ev)
     if not complete:
         out.append(adapter.snapshot_event(payload, None, None, False, state_hash))
     return out
@@ -666,7 +683,7 @@ def _late_writes(memory: Memory, session_id: str) -> list:
     for written, last_hash in sorted(tracked.items()):
         now = signals.snapshot(written, memory.cfg)
         if now != last_hash:
-            out.append(adapter.late_write_event(session_id, written, last_hash, now, state_hash))
+            out.append(_mark_unkept(adapter.late_write_event(session_id, written, last_hash, now, state_hash), memory))
     return out
 
 
@@ -678,7 +695,8 @@ def on_session_end(memory: Memory, payload: Mapping[str, Any]) -> Output:
     end = _end_check(memory, sid)
     # The end check goes into the log before the re-run starts, so a hook
     # killed during the re-run leaves the session marked as owing one.
-    memory.append(*_late_writes(memory, sid), *([end] if end else []))
+    with memory.ledger.exclusive("tracked"):
+        memory.append(*_late_writes(memory, sid), *([end] if end else []))
     rerun = [_isolation_check(memory, sid, end)] if end and end.payload.get("isolation") == "due" else []
     memory.append(*rerun)
     outcome = _outcome_check(memory, sid)
@@ -713,10 +731,10 @@ def _mine_inline(memory: Memory, session_id: str, sync: bool) -> None:
     from rka_memory.miner import miner
 
     with contextlib.redirect_stdout(io.StringIO()):
-        result = miner.mine_session(memory, session_id)
+        result = health.mine(memory, session_id)
         if result.status in (miner.MineStatus.BACKEND_ERROR, miner.MineStatus.NO_OUTPUT):
             # What the failed prompt held stays unmined; say why, where a run can find it.
-            with open(memory.cfg.ledger_dir / MINER_ERRORS, "a") as fh:
+            with open_private(memory.cfg.ledger_dir / MINER_ERRORS) as fh:
                 fh.write(f"{session_id} {result.status.value}: {result.detail}\n")
         if sync:
             core.sync(memory)
@@ -734,11 +752,10 @@ HANDLERS: dict[str, Callable[[Memory, Mapping[str, Any]], Output]] = {
 }
 
 
-def _log_error(log_dir: Path | None, event_name: str, raw_stdin: str) -> None:
+def _log_error(log_dir: Path, event_name: str, raw_stdin: str) -> None:
     try:
-        log_dir = log_dir or Path(os.environ.get("RKA_MEMORY_DIR", "~/.rka-memory")).expanduser()
-        log_dir.mkdir(parents=True, exist_ok=True)
-        with open(log_dir / "hook-errors.log", "a") as fh:
+        log_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with open_private(log_dir / health.HOOK_ERRORS) as fh:
             fh.write(f"--- {datetime.now(UTC).isoformat()} {event_name}\n")
             fh.write(traceback.format_exc())
             fh.write(f"stdin: {raw_stdin[:1000]!r}\n")
@@ -746,16 +763,30 @@ def _log_error(log_dir: Path | None, event_name: str, raw_stdin: str) -> None:
         pass
 
 
+def _parse(raw_stdin: str) -> dict[str, Any]:
+    payload = json.loads(raw_stdin)
+    if not isinstance(payload, dict):
+        raise ValueError("hook payload is not a JSON object")
+    if re.search(r"\\u[dD]", raw_stdin):
+        # Text cut in the middle of an emoji holds half a character, which
+        # neither a hash nor the ledger can write down.
+        payload = json.loads(json.dumps(payload, ensure_ascii=False).encode("utf-8", errors="replace"))
+    return payload
+
+
 def main(event_name: str, raw_stdin: str, agent: str = "claude_code") -> int:
     if os.environ.get(DISABLE_ENV) == "1":
         return 0
-    log_dir = None
+    cfg, output, failed = None, None, None
+    log_dir = Path(os.environ.get("RKA_MEMORY_DIR", "~/.rka-memory")).expanduser()
     try:
-        memory = Memory.open()
-        log_dir = memory.cfg.ledger_dir
-        payload = json.loads(raw_stdin)
-        if not isinstance(payload, dict):
-            raise ValueError("hook payload is not a JSON object")
+        # A mistake in the user's config must not turn the recording and the
+        # guard off, so the hooks read it with load_tolerant.
+        cfg = config_mod.load_tolerant()
+        log_dir = cfg.ledger_dir
+        memory = Memory.open(cfg)
+        cfg = memory.cfg
+        payload = _parse(raw_stdin)
         calls = [(event_name, payload)]
         if agent == "codex":
             from rka_memory.ledger.adapters import codex
@@ -765,8 +796,15 @@ def main(event_name: str, raw_stdin: str, agent: str = "claude_code") -> int:
         # answers with the first that has something to say (a denial).
         replies = [handler(memory, body) for name, body in calls if (handler := HANDLERS.get(name))]
         output = next((r for r in replies if r), None)
-        if output:
-            print(json.dumps(output, ensure_ascii=False), flush=True)
-    except Exception:
+    except Exception as err:
         _log_error(log_dir, event_name, raw_stdin)
+        failed = health.named(err)
+    if event_name == "SessionStart":
+        # Outside the handler: a hook that fails, on a full disk say, still tells the user.
+        said = health.notice(log_dir, cfg, failed)
+        if said:
+            output = {**(output or {}), "systemMessage": said}
+    if output:
+        with contextlib.suppress(OSError):
+            print(json.dumps(output, ensure_ascii=False), flush=True)
     return 0

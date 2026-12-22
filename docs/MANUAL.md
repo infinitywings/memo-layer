@@ -99,7 +99,7 @@ If your check is not pytest, set `checks.outcome.command` to a command of your o
 ```yaml
 checks:
   outcome:
-    command: [make, check]   # a plain string here is an error, and an error in this file stops every hook
+    command: [make, check]   # a plain string here is a mistake
 ```
 
 ## Who typed the prompt
@@ -128,7 +128,7 @@ core:
   sync_on_session_end: false   # core.sync_on_session_end
 ```
 
-A key written with the dot is ignored without an error, and so is the first of two sections with the same name. A file that does not load stops every hook, so run `rka-memory doctor` after each change.
+A key written with the dot is ignored without an error, and so is the first of two sections with the same name. Run `rka-memory doctor` after each change: it names a mistake by its key. While the file has one, the hooks record sessions and keep the guard on, but give no notes and mine nothing, and the next session start says so.
 
 **What a session gets.** `packet.budget_tokens` caps the notes (1,200 by default). `packet.arms: [gated, none]` alternates days with and without memory, so that `rka-memory metrics` can compare them. The default gives memory every day.
 
@@ -145,7 +145,7 @@ A key written with the dot is ignored without an error, and so is the first of t
 
 The miner's prompt holds what you typed, the agent's tool calls and file changes, and what the tools returned. The backend you choose is where that text goes. The `claude` and `codex` miners run without tools, in an empty directory.
 
-The log directory on your machine keeps more: the full text of what tools returned, the files the agent wrote, and the agent's replies. Only very large items are left out. It does not remove secrets that a tool printed.
+The log directory on your machine keeps more: the full text of what tools returned, the files the agent wrote, the files its commands changed in the project, and the agent's replies. Only very large items are left out. Of a `.env` file, and of a changed file that git ignores, it keeps hashes of the words and not the text. It does not remove secrets that a tool printed or that the agent wrote itself. The directory is readable by you only. When the project is your home directory, or above it, it keeps no file a command changed, and a rule you state there needs `rkm confirm`.
 
 Each mining run covers the events no earlier run covered. A resumed session has its new events mined at its next end, or when a later session starts. A session too long for one prompt is mined in several parts of up to `miner.events_max_chars` characters, oldest first.
 

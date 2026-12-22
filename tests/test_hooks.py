@@ -361,7 +361,9 @@ def test_disabled_hooks_write_nothing(memory, proj, tmp_path, spawned, capsys, m
 
 def test_malformed_payloads_return_zero_and_are_logged(memory, capsys):
     assert hooks.main("PostToolUse", "{not json") == 0
+    assert capsys.readouterr().out == ""
     assert hooks.main("SessionStart", "{}") == 0
+    assert "failed (ValueError)" in json.loads(capsys.readouterr().out)["systemMessage"]
     assert hooks.main("UserPromptSubmit", "[1, 2]") == 0
     assert capsys.readouterr().out == ""
     log = (memory.cfg.ledger_dir / "hook-errors.log").read_text()

@@ -6,27 +6,65 @@ from __future__ import annotations
 import fcntl
 import json
 import os
-from contextlib import contextmanager
+import stat
+from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Iterable, Iterator
+from typing import IO, Any, Iterable, Iterator
 
-from rka_memory.domain import Event
+from rka_memory.domain import Event, parse_ts
+
+
+def open_private(path: Path, mode: str = "a") -> IO[Any]:
+    """Open a file of the log directory for writing; a new one is readable by its owner only."""
+    return open(path, mode, encoding="utf-8", errors="replace", opener=lambda p, flags: os.open(p, flags, 0o600))
+
+
+def private_dir(path: Path) -> None:
+    """Create the log directory for its owner only, and close one that is
+    already in use to everyone else: prompts, commands and what they printed
+    are in it as they were. A directory with no log in it yet may be
+    something else, and one that others own is theirs to set."""
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with suppress(OSError):
+        found = path.stat()
+        if stat.S_IMODE(found.st_mode) & 0o077 and found.st_uid == os.geteuid() and (path / "ledger.jsonl").exists():
+            path.chmod(0o700)
+
+
+def _event(line: bytes) -> Event:
+    """The event of one line; raises one of UNREADABLE when it holds none."""
+    ev = Event.from_json(json.loads(line.decode("utf-8")))
+    if not all(isinstance(v, str) for v in (ev.id, ev.session_id, ev.ts)) or not isinstance(ev.payload, dict):
+        raise ValueError("an event field has the wrong type")
+    if parse_ts(ev.ts).tzinfo is None:
+        raise ValueError("the event's time has no zone")
+    return ev
+
+
+# Not UTF-8, not JSON, not an object, or an object without an event's fields.
+UNREADABLE = (ValueError, KeyError, TypeError, AttributeError, RecursionError)
 
 
 class JsonlLedger:
     def __init__(self, path: Path) -> None:
         self.path = path
+        # Lines the last read could not use.
         self.skipped = 0
-        self.path.parent.mkdir(parents=True, exist_ok=True)
+        private_dir(self.path.parent)
 
     def append(self, events: Iterable[Event]) -> list[Event]:
         events = list(events)
         if not events:
             return []
         lines = "".join(json.dumps(e.to_json(), ensure_ascii=False) + "\n" for e in events)
-        with open(self.path, "a", encoding="utf-8") as fh:
+        with open_private(self.path, "a+") as fh:
             fcntl.flock(fh, fcntl.LOCK_EX)
             try:
+                size = os.fstat(fh.fileno()).st_size
+                if size and os.pread(fh.fileno(), 1, size - 1) != b"\n":
+                    # A full disk or a crash cut the last line short. On its
+                    # own line it costs one event, not this one too.
+                    lines = "\n" + lines
                 fh.write(lines)
                 fh.flush()
                 os.fsync(fh.fileno())
@@ -38,20 +76,24 @@ class JsonlLedger:
         return list(self.iter_from(0))
 
     def iter_from(self, line_no: int) -> Iterator[Event]:
-        """Events from `line_no` on. A line that does not parse is skipped:
-        a host and a container appending at once (file locks may not cross the
-        Docker VM) can interleave one line, and one torn event must not make
-        the whole ledger unreadable."""
+        """Events from `line_no` on. A line that holds no event is skipped and
+        counted: a host and a container appending at once (file locks may not
+        cross the Docker VM) can interleave one line, a full disk can cut one
+        inside a character, and one torn event must not make the whole ledger
+        unreadable."""
+        self.skipped = 0
         if not self.path.exists():
             return
-        with open(self.path, encoding="utf-8") as fh:
+        with open(self.path, "rb") as fh:
             for i, line in enumerate(fh):
                 if i < line_no or not line.strip():
                     continue
                 try:
-                    yield Event.from_json(json.loads(line))
-                except (ValueError, KeyError):
+                    ev = _event(line)
+                except UNREADABLE:
                     self.skipped += 1
+                    continue
+                yield ev
 
     def line_count(self) -> int:
         if not self.path.exists():
@@ -63,7 +105,7 @@ class JsonlLedger:
     def exclusive(self, name: str = "gate") -> Iterator[None]:
         """Serialize read-evaluate-append cycles across hook processes."""
         lock = self.path.parent / f"{name}.lock"
-        with open(lock, "w") as fh:
+        with open_private(lock, "w") as fh:
             fcntl.flock(fh, fcntl.LOCK_EX)
             try:
                 yield

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass, field
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from pathlib import Path
 from typing import Any
@@ -165,6 +167,8 @@ class Config:
     # E2c's R4: file claims `rka-memory review` lists at a time; 0 is off.
     review_per_session: int = 0
     raw: dict[str, Any] = field(default_factory=dict, compare=False)
+    # What in the user's file did not parse, one line each with its key; only load_tolerant sets it.
+    mistakes: tuple[str, ...] = ()
 
     def weight(self, kind: Kind) -> float:
         return self.weights.get(kind, 0.0)
@@ -206,9 +210,7 @@ def _choice(value: Any, allowed: frozenset[str], key: str) -> str:
 
 
 def _yaml_off(value: Any) -> Any:
-    """YAML reads a bare `off` as false. Without this, `background: off` fails
-    to load, and since a hook never breaks the agent, every hook then does
-    nothing and says so only in hook-errors.log."""
+    """YAML reads a bare `off` as false. Without this, `background: off` is a mistake."""
     return "off" if value is False else value
 
 
@@ -231,6 +233,104 @@ def load(path: Path | None = None, overrides: dict[str, Any] | None = None) -> C
     if overrides:
         raw = merge(raw, overrides)
     return from_dict(raw)
+
+
+def load_tolerant(path: Path | None = None) -> Config:
+    """The config for the hooks and `doctor`. A mistake in the user's file
+    must not turn off the recording and the guard, so what parses is used,
+    what does not keeps its shipped value, and `mistakes` names it.
+
+    With a mistake the hooks record and guard and do nothing else: no notes
+    are given and nothing is mined. The key that did not parse may be the one
+    that limits either, such as a scope field or the backend, and its shipped
+    value could let more through than the user meant. For the same reason
+    every prompt counts as an application's when `prompts` did not parse."""
+    try:
+        return load(path)
+    except Exception:  # whatever is wrong with the file, read what can be read
+        pass
+    user, mistakes, author = _sections(path or user_config_path())
+    default = yaml.safe_load(DEFAULT_PATH.read_text())
+    good = default
+    for key, value in _leaves(user, default):
+        tried = merge(good, _nested(key, value))
+        try:
+            from_dict(tried)
+        except Exception as err:
+            mistakes.append(_mistake(key, value, default, err))
+            author = author and key[0] != "prompts"
+        else:
+            good = tried
+    cfg = from_dict(good)
+    # The file as a whole can fail where each part passes, as with a tab after the last key.
+    mistakes = mistakes or ["the file does not load"]
+    return replace(cfg, mistakes=tuple(mistakes), arms=("none",), hooks_background="off",
+                   prompts_author=cfg.prompts_author if author else "app")
+
+
+def _sections(path: Path) -> tuple[dict[str, Any], list[str], bool]:
+    """The top-level sections of the user's file, each parsed on its own when
+    the whole does not, so a mistake in one costs no other; the mistakes; and
+    whether what the file says of `prompts.author` could be read."""
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, ValueError) as err:
+        return {}, [f"the file cannot be read ({type(err).__name__})"], False
+    try:
+        whole = yaml.safe_load(text)
+        if isinstance(whole, dict):
+            return whole, [], True
+    except Exception:
+        pass
+    out: dict[str, Any] = {}
+    mistakes, author, line = [], True, 0
+    for part in re.split(r"(?m)^(?=[^\s#\-\]}])", text):
+        name = re.match(r"['\"]?([\w.-]+)['\"]?\s*:", part)
+        try:
+            found = yaml.safe_load(part)
+            if found is not None and not isinstance(found, dict):
+                raise ValueError("expected `key: value`")
+            out |= found or {}
+        except Exception as err:
+            mark = getattr(err, "problem_mark", None)
+            at = line + (mark.line if mark is not None else 0) + 1
+            said = getattr(err, "problem", None) or (str(err) if type(err) is ValueError else "not valid YAML")
+            mistakes.append(f"{name.group(1) + ': ' if name else ''}line {at}: {said}")
+            author = author and re.search("prompts|author", part) is None
+        line += part.count("\n")
+    return out, mistakes, author
+
+
+def _leaves(raw: dict[Any, Any], base: Any, key: tuple[Any, ...] = ()) -> Iterator[tuple[tuple[Any, ...], Any]]:
+    """Every setting the user gave, down to where the defaults stop being sections."""
+    for name, value in raw.items():
+        under = base.get(name) if isinstance(base, dict) else None
+        if isinstance(value, dict) and isinstance(under, dict):
+            yield from _leaves(value, under, (*key, name))
+        else:
+            yield (*key, name), value
+
+
+def _nested(key: tuple[Any, ...], value: Any) -> dict[Any, Any]:
+    for name in reversed(key):
+        value = {name: value}
+    return value
+
+
+def _mistake(key: tuple[Any, ...], value: Any, default: dict[str, Any], err: Exception) -> str:
+    """One line naming the key and what it takes, without the value: `doctor`
+    prints it to the agent, and a message the user declared for their check
+    must not reach the agent that way."""
+    name = ".".join(str(k) for k in key)
+    shipped: Any = default
+    for part in key:
+        shipped = shipped.get(part) if isinstance(shipped, dict) else None
+    if isinstance(shipped, dict) and not isinstance(value, dict):
+        return f"{name} must be a section with keys under it"
+    said = re.sub(r",? (?:got|not) .*$", "", str(err), flags=re.DOTALL).rstrip(":, ")
+    if type(err) is not ValueError or key[0] not in said:
+        return f"{name} does not take the value it has"
+    return said if name in said else f"{name}: {said}"
 
 
 def _isolation(raw: dict[str, Any]) -> IsolationConfig:

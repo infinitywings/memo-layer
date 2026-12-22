@@ -8,9 +8,11 @@ import hashlib
 import os
 import stat
 import re
+import subprocess
 import tempfile
 from pathlib import Path
 
+from rka_memory import fingerprint
 from rka_memory.config import Config
 from rka_memory.domain import Actor, Event, Kind, State, derived_id
 from rka_memory.world import Session, World
@@ -48,14 +50,60 @@ def _keep(data: bytes, cfg: Config) -> str:
     return sha
 
 
+def env_file(path: str | Path) -> bool:
+    """A file that by its name holds secrets: `.env`, `.env.local`, `prod.env`, `.envrc`."""
+    name = Path(path).name
+    return name in (".env", ".envrc") or name.startswith(".env.") or name.endswith(".env")
+
+
 def snapshot(path: str | Path, cfg: Config) -> str:
-    """Hash a written file and keep its content as a blob for later diffs."""
+    """Hash a written file and keep its content as a blob for later diffs.
+    A `.env` file is hashed and never copied: the user's keys are in it."""
     p = Path(path)
     if not p.is_file():
         return ABSENT
-    if p.stat().st_size > BLOB_MAX_BYTES:
+    if p.stat().st_size > BLOB_MAX_BYTES or env_file(p):
         return file_hash(p)
     return _keep(p.read_bytes(), cfg)
+
+
+def marked(path: str | Path, cfg: Config) -> tuple[str, str | None]:
+    """Hash a file that may not be copied and keep its marks
+    (rka_memory/fingerprint.py), so taint can still tell whether words were in
+    it: (the file's hash, its marks' hash in the content store, or None for a
+    file too large to read, whose content is then unknown). One read, so a log
+    that grows meanwhile cannot part the two."""
+    p = Path(path)
+    if not p.is_file():
+        return ABSENT, None
+    if p.stat().st_size > BLOB_MAX_BYTES:
+        return file_hash(p), None
+    data = p.read_bytes()
+    return hashlib.sha256(data).hexdigest(), _keep(fingerprint.of(data.decode("utf-8", errors="replace")), cfg)
+
+
+def private_files(root: Path, paths: list[Path]) -> set[Path]:
+    """Those of `paths` whose content must not be copied: `.env` files, and
+    what git ignores in `root` (build output, logs, local settings). When git
+    does not answer in a repository, all of them."""
+    out = {p for p in paths if env_file(p)}
+    rest = [p for p in paths if p not in out]
+    if not rest or not (root / ".git").exists():
+        return out
+    names = b"\0".join(os.fsencode(p) for p in rest)
+    try:
+        got = subprocess.run(["git", "check-ignore", "-z", "--stdin"], cwd=root, input=names, capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return set(paths)
+    if got.returncode not in (0, 1):
+        return set(paths)
+    return out | {Path(os.fsdecode(name)) for name in got.stdout.split(b"\0") if name}
+
+
+def holds_home(root: Path) -> bool:
+    """`root` is the home directory or above it: what changes there is every
+    program's, not the agent's command's."""
+    return Path.home().resolve().is_relative_to(root.resolve())
 
 
 def stored(sha: str, cfg: Config) -> bool:
@@ -79,15 +127,20 @@ WALK_MAX_ENTRIES = 20_000
 MTIME_SLACK_NS = 2_000_000_000
 
 
-def changed_since(root: Path, since_ns: int) -> tuple[list[Path], bool]:
+def changed_since(root: Path, since_ns: int, log_dir: Path | None = None) -> tuple[list[Path], bool]:
     """Regular files under `root` changed since `since_ns`, and whether the
     walk saw everything (False past the caps, which callers must treat as
     unknown content). A change is read from the later of mtime and ctime:
-    `touch` can set mtime back, but setting it moves ctime to now."""
+    `touch` can set mtime back, but setting it moves ctime to now. `log_dir`,
+    the memory's own directory, is passed over: every hook changes it."""
     out: list[Path] = []
     seen = 0
+    own = log_dir.resolve() if log_dir is not None else None
     for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in SNAPSHOT_SKIP)
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d not in SNAPSHOT_SKIP and not (own is not None and d == own.name and (Path(dirpath) / d).resolve() == own)
+        )
         for name in sorted(filenames):
             seen += 1
             if seen > WALK_MAX_ENTRIES:
@@ -160,7 +213,7 @@ def detect_file_changes(world: World, session_id: str, state: State, cfg: Config
         return []
     writes: dict[str, list[Event]] = {}
     for ev in prior.events:
-        if ev.kind is Kind.FILE_WRITE:
+        if ev.kind is Kind.FILE_WRITE and isinstance(ev.payload.get("path"), str):
             writes.setdefault(ev.payload["path"], []).append(ev)
     resets = [(ev.payload.get("path") or "", world.position[ev.id]) for ev in world.events.values() if ev.kind is Kind.WORKSPACE_RESET]
     events = []

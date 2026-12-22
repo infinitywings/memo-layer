@@ -137,6 +137,8 @@ class World:
     deliveries: list[Delivery] = field(default_factory=list)
     judgments: dict[tuple[str, str, str], bool] = field(default_factory=dict)
     anomalies: list[tuple[str, str]] = field(default_factory=list)
+    # Events that parse but lack what their kind needs; they change nothing.
+    malformed: int = 0
     # Event id -> the anchors it touched (or, for a user message, named).
     touches: dict[str, frozenset[str]] = field(default_factory=dict)
     # Project -> every anchor its events have touched so far.
@@ -213,8 +215,13 @@ class World:
         self.events[ev.id] = ev
         sess = self.session(ev.session_id)
         sess.events.append(ev)
-        _FOLD.get(ev.kind, _ignore)(self, ev)
-        self._anchor(ev, sess)
+        try:
+            _FOLD.get(ev.kind, _ignore)(self, ev)
+            self._anchor(ev, sess)
+        except (KeyError, TypeError, ValueError, AttributeError):
+            # A hand edit, another version's event, or a move of a record
+            # whose own line was torn: one event must not stop the replay.
+            self.malformed += 1
 
     def _anchor(self, ev: Event, sess: Session) -> None:
         project = sess.state.project

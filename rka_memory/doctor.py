@@ -7,43 +7,32 @@ tool output, no error messages (a hook error's message can quote its input).
 
 from __future__ import annotations
 
-import re
-import shutil
 from datetime import UTC, datetime, timedelta
 from importlib import metadata
-from pathlib import Path
 
-from rka_memory.config import Config
+from rka_memory.config import Config, user_config_path
 from rka_memory.domain import Actor, Kind
+from rka_memory.ledger import health
 from rka_memory.service import Memory
-
-_ERROR_HEAD = re.compile(r"^--- (\S+) (\S+)$")
-_EXCEPTION = re.compile(r"^([A-Za-z_][\w.]*(?:Error|Exception|Warning|Exit|Interrupt))\b")
-
-
-def _hook_errors(log: Path) -> tuple[int, str | None, str | None, str | None]:
-    """Count, and the time, hook event and exception type of the latest error."""
-    if not log.is_file():
-        return 0, None, None, None
-    count, when, event, kind = 0, None, None, None
-    for line in log.read_text(errors="replace").splitlines():
-        head = _ERROR_HEAD.match(line)
-        if head:
-            count, when, event, kind = count + 1, head.group(1), head.group(2), None
-            continue
-        found = _EXCEPTION.match(line)
-        if found and count:
-            kind = found.group(1)
-    return count, when, event, kind
 
 
 def _miner(cfg: Config) -> str:
-    if cfg.miner_backend != "auto":
-        return cfg.miner_backend
-    for cli in ("claude", "codex"):
-        if shutil.which(cli):
-            return f"auto -> {cli}_cli"
-    return "auto -> none (neither the claude nor the codex CLI is on PATH)"
+    name = health.miner_name(cfg)
+    if name == health.NO_CLI:
+        name += " (neither the claude nor the codex CLI is on PATH)"
+    when, failure = health.miner_last(cfg)
+    if when is None or cfg.miner_backend == "none":
+        return name
+    return f"{name}; last run {when} " + (f"failed: {failure}" if failure else "worked")
+
+
+def _config(cfg: Config) -> list[str]:
+    path = user_config_path()
+    if not cfg.mistakes:
+        return [f"config: {path if path.exists() else 'the defaults; no file at ' + str(path)}"]
+    return [f"config: MISTAKE in {path}: {said}" for said in cfg.mistakes] + [
+        "until the config is fixed: sessions are recorded, no notes are given, nothing is mined"
+    ]
 
 
 def report(memory: Memory, now: datetime | None = None) -> list[str]:
@@ -58,7 +47,7 @@ def report(memory: Memory, now: datetime | None = None) -> list[str]:
     week = (now - timedelta(days=7)).isoformat()
     ended = [s for s in world.sessions.values() if s.ended is not None]
     mined = {s.id for s in ended if s.mined_through is not None}
-    count, when, event, kind = _hook_errors(cfg.ledger_dir / "hook-errors.log")
+    count, when, event, kind = health.hook_errors(cfg.ledger_dir / health.HOOK_ERRORS)
     rungs: dict[str, int] = {}
     for rec in world.records.values():
         key = rec.rung.value if rec.rung else "-"
@@ -67,8 +56,10 @@ def report(memory: Memory, now: datetime | None = None) -> list[str]:
     typed, composed = prompts.count(Actor.USER), prompts.count(Actor.APP)
     lines = [
         f"rka-memory {version}",
+        *_config(cfg),
         f"ledger: {cfg.ledger_dir} ({'present' if (cfg.ledger_dir / 'ledger.jsonl').is_file() else 'no ledger yet'})",
         f"events: {len(world.events)}; sessions: {len(world.sessions)}, {sum(t >= week for t in starts)} started in the last 7 days",
+        f"unreadable ledger lines: {memory.ledger.skipped + world.malformed}",
         f"last session start: {max(starts) if starts else 'never'}",
         f"ended sessions mined: {len(mined)} of {len(ended)}",
         f"records by rung: {', '.join(f'{k} {v}' for k, v in sorted(rungs.items())) or 'none'}",

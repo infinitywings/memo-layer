@@ -257,7 +257,8 @@ def printable(text: str) -> str:
 
 def derived_id(prefix: str, *parts: str) -> str:
     """Deterministic id, so re-detecting the same fact appends nothing new."""
-    digest = hashlib.sha256("\x1f".join(parts).encode()).hexdigest()[:21]
+    # A file name that is not UTF-8 reaches here with characters that do not encode.
+    digest = hashlib.sha256("\x1f".join(parts).encode(errors="replace")).hexdigest()[:21]
     return f"{prefix}_{digest}"
 
 

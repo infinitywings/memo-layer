@@ -10,10 +10,14 @@ from rka_memory.domain import clock_now, printable
 from pathlib import Path
 
 
-def _memory():
+def _memory(tolerant: bool = False):
+    from rka_memory import config as config_mod
     from rka_memory.service import Memory
 
-    return Memory.open()
+    cfg = config_mod.load_tolerant()
+    if cfg.mistakes and not tolerant:
+        raise SystemExit(f"rka-memory: {config_mod.user_config_path()}: {'; '.join(cfg.mistakes)}")
+    return Memory.open(cfg)
 
 
 def _print(obj) -> None:
@@ -33,9 +37,9 @@ def cmd_gate(args) -> int:
 
 
 def cmd_mine(args) -> int:
-    from rka_memory.miner import miner
+    from rka_memory.ledger import health
 
-    result = miner.mine_session(_memory(), args.session_id, force=args.force)
+    result = health.mine(_memory(), args.session_id, force=args.force)
     _print(result.to_json())
     return 0
 
@@ -360,7 +364,7 @@ def cmd_workload_run(args) -> int:
 def cmd_doctor(args) -> int:
     from rka_memory import doctor
 
-    print("\n".join(doctor.report(_memory())))
+    print("\n".join(doctor.report(_memory(tolerant=True))))
     return 0
 
 
