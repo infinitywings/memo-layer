@@ -990,6 +990,23 @@ def test_an_interpreter_without_pytest_is_noticed_when_pinning(home, at_a_termin
     assert list((home / "runs").iterdir()) == []
 
 
+def test_an_interpreter_without_pytest_set_after_the_pin_is_no_failure_of_the_tests(home, at_a_terminal, capsys):
+    """`tests pin` prints the two keys to set, so a user pins first. A run without pytest ends with 1, as failing
+    tests do, and good work was logged as a failure with no word of why."""
+    root = make_project(home, code=GOOD)
+    configure(home, isolation={"python": None, "confine": None})
+    assert cli.main(["tests", "pin", "--cwd", str(root)]) == 0
+    bare = home / "bare"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(bare)], check=True)
+    mem = configure(home, isolation={"python": str(bare / "bin/python"), "confine": [passthrough(home)], "dir": str(home / "runs")})
+    why = f"{bare / 'bin/python'} did not start in the confinement: ModuleNotFoundError: No module named 'pytest'"
+    capsys.readouterr()
+    assert cli.main(["tests", "status", "--cwd", str(root)]) == 0
+    assert f"The check cannot run: {why}." in capsys.readouterr().out
+    verdict, printed = judge(mem, root)
+    assert (verdict["error"], verdict["why"], "exit_code" in verdict, printed) == ("could not start", why, False, {})
+
+
 # 8. The packaged confinement.
 
 def test_it_is_off_until_the_user_writes_it_down():

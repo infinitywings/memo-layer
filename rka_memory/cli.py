@@ -275,7 +275,7 @@ def cmd_tests(args) -> int:
         if now != sha:
             print(f"  {'missing' if now is None else 'differs from the pin'}: {rel}")
     print(_last_check(mem.world(), project))
-    _say_if_it_cannot_run(mem.cfg, Path(project), pin.payload, checks.cannot_run(mem.cfg, Path(project)))
+    _say_if_it_cannot_run(mem.cfg, Path(project), pin.payload, checks.try_out(mem.cfg, Path(project)))
     return 0
 
 

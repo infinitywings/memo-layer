@@ -550,13 +550,18 @@ def test_a_rule_that_falls_away_with_a_config_change_or_an_upgrade_is_told(memor
 
 def test_a_check_that_cannot_run_is_told_at_the_start_once_a_day(home, capsys):  # noqa: F811
     gone = home / "python"
-    gone.symlink_to(sys.executable)
+
+    def put_back():  # a link would leave the environment, and its pytest, behind
+        gone.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+        gone.chmod(0o755)
+
+    put_back()
     isolation = {"python": str(gone), "confine": [passthrough(home)], "dir": str(home / "runs")}
     mem, root = configure(home, isolation, hooks={"background": "off"}), make_project(home, code=GOOD)
     capsys.readouterr()
     gone.unlink()
     assert begin(root, "s0", capsys)[1] is None, "nothing is pinned, so no check is missed"
-    gone.symlink_to(sys.executable)
+    put_back()
     mem.pin_tests(str(root))
     assert begin(root, "s1", capsys)[1] is None
     gone.unlink()
@@ -566,8 +571,9 @@ def test_a_check_that_cannot_run_is_told_at_the_start_once_a_day(home, capsys): 
     assert begin(root, "s3", capsys)[1] is None
     # Another project has no check to miss.
     assert "check" not in health.in_log(mem, mem.world(), str(home))
-    gone.symlink_to(sys.executable)
+    put_back()
     hook("SessionEnd", root, "s3", reason="other")
+    assert outcome_payloads(mem, "s3")[-1]["passed"] is True
     assert health.in_log(mem, mem.world(), str(root)) == {}
 
 

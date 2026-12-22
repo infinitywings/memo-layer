@@ -627,7 +627,7 @@ def try_out(cfg: Config, root: Path) -> str | None:
     """Start the check's interpreter through the confinement, as the check
     will, and say what went wrong. A machine can refuse a confinement that is
     installed, and an interpreter can lack pytest; both show only here or as
-    a failed check. Runs nothing of the project's but its interpreter."""
+    a check that could not start. Runs nothing of the project's but its interpreter."""
     if why := cannot_run(cfg, root):
         return why
     with _run_directory(cfg.isolation, OUTCOME_RUN) as run:
@@ -635,7 +635,12 @@ def try_out(cfg: Config, root: Path) -> str | None:
         if cfg.isolation.user:
             _hand_to(run, cfg.isolation.user)
         runner = _Runner(replace(cfg.isolation, budget_seconds=30), run, root, cfg.ledger_dir)
-        code, said = runner.run([cfg.isolation.python, "-I", "-c", "pass" if cfg.outcome.command else "import pytest"], run, stderr=True)
+        return _not_starting(runner, cfg, run)
+
+
+def _not_starting(runner: _Runner, cfg: Config, run: Path) -> str | None:
+    """Why the check's interpreter, or the pytest it needs, does not start through the confinement, or None."""
+    code, said = runner.run([cfg.isolation.python, "-I", "-c", "pass" if cfg.outcome.command else "import pytest"], run, stderr=True)
     if code == 0:
         return None
     return f"{cfg.isolation.python} did not start in the confinement: {_last_line(said) or f'exit code {code}'}"
@@ -1092,6 +1097,9 @@ def outcome_events(
                 if error is None and still_its is not None and not still_its():
                     owed = {"check": "outcome", "status": "due", "error": MOVED_ON}
                     return [Event.new(Kind.CHECK, Actor.RUNNER, session_id, owed, state_hash=state.hash(), id=event_id)]
+                # Before any of the project's code: an interpreter without pytest exits with 1, as failing tests do.
+                if error is None and not out.command and (why := _not_starting(runner, cfg, run)):
+                    error, payload["why"] = "could not start", why
                 if error is None and pin:
                     config = [*cfg.check_config_globs, *sorted(PYTEST_FILES)]
                     code, said = runner.run(
