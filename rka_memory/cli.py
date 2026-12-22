@@ -20,6 +20,25 @@ def _print(obj) -> None:
     print(json.dumps(obj, indent=2, ensure_ascii=False, default=str))
 
 
+def _fail(why: object) -> int:
+    print(f"rka-memory: {why}", file=sys.stderr)
+    return 1
+
+
+class _Version(argparse.Action):
+    """`--version`, looked up only when asked for: hooks start this parser at every tool call."""
+
+    def __call__(self, parser, namespace, values, option_string=None) -> None:
+        from importlib import metadata
+
+        try:
+            version = metadata.version("rka-memory")
+        except metadata.PackageNotFoundError:
+            version = "unknown"
+        print(f"rka-memory {version}")
+        parser.exit()
+
+
 def cmd_hook(args) -> int:
     from rka_memory.ledger import hooks
 
@@ -33,11 +52,21 @@ def cmd_gate(args) -> int:
 
 
 def cmd_mine(args) -> int:
-    from rka_memory.miner import miner
+    from rka_memory.miner import backends, miner
 
-    result = miner.mine_session(_memory(), args.session_id, force=args.force)
+    mem = _memory()
+    try:
+        backend = backends.backend_for(mem.cfg)
+    except ValueError as exc:
+        return _fail(exc)
+    result = miner.mine_session(mem, args.session_id, force=args.force, backend=backend)
     _print(result.to_json())
-    return 0
+    if result.status in (miner.MineStatus.MINED, miner.MineStatus.NOTHING_NEW):
+        return 0
+    why = result.detail
+    if backend is backends.none and result.status is miner.MineStatus.NO_OUTPUT:
+        why = "no model to mine with: miner.backend is none, or auto found neither the claude nor the codex CLI on PATH"
+    return _fail(f"mining {args.session_id} failed ({result.status.value}): {why}")
 
 
 def cmd_export_skills(args) -> int:
@@ -72,7 +101,10 @@ def cmd_status(args) -> int:
 
 
 def cmd_explain(args) -> int:
-    _print(_memory().explain(args.record_id))
+    mem = _memory()
+    if args.record_id not in mem.world().records:
+        return _fail(f"unknown record {args.record_id}")
+    _print(mem.explain(args.record_id))
     return 0
 
 
@@ -118,9 +150,14 @@ def _has_a_terminal() -> bool:
 def cmd_verdict(args) -> int:
     if not _has_a_terminal():
         return 2
+    from rka_memory.skills.export import remove_withdrawn
+
     mem = _memory()
+    if args.record_id not in mem.world().records:
+        return _fail(f"unknown record {args.record_id}; nothing recorded")
     ev = mem.verdict(args.record_id, confirm=args.command == "confirm", reason=getattr(args, "reason", ""))
     moves = mem.gate()
+    remove_withdrawn(mem)
     _print({"event_id": ev.id, "moves": [m.payload for m in moves if m.payload.get("record_id") == args.record_id]})
     return 0
 
@@ -134,7 +171,8 @@ def cmd_rkm(args) -> int:
         return 2
 
     try:
-        print(run(_memory(), "rkm " + " ".join(args.words), CLI_SESSION))
+        words = args.words[1:] if args.words[:1] == ["--"] else args.words
+        print(run(_memory(), "rkm " + " ".join(words), CLI_SESSION))
     except CommandError as err:
         print(str(err), file=sys.stderr)
         return 1
@@ -222,7 +260,9 @@ def cmd_replay(args) -> int:
     mem = _memory()
     world = project(mem.ledger.read())
     if args.session:
-        sess = world.sessions[args.session]
+        sess = world.sessions.get(args.session)
+        if sess is None:
+            return _fail(f"unknown session {args.session}")
         for ev in sess.events:
             print(json.dumps(ev.to_json(), ensure_ascii=False))
         return 0
@@ -240,21 +280,29 @@ def cmd_replay(args) -> int:
 def cmd_sync(args) -> int:
     from rka_memory.ledger import core
 
-    _print(core.sync(_memory()).to_json())
-    return 0
+    return _core(lambda: core.sync(_memory()).to_json())
 
 
 def cmd_pull(args) -> int:
     from rka_memory.ledger import core
 
-    _print(core.pull(_memory()).to_json())
-    return 0
+    return _core(lambda: core.pull(_memory()).to_json())
 
 
 def cmd_init(args) -> int:
     from rka_memory.ledger import core
 
-    _print(core.init_project(_memory(), name=args.name))
+    return _core(lambda: core.init_project(_memory(), name=args.name, project_id=args.project_id))
+
+
+def _core(step) -> int:
+    """Run a step against RKA Core. Without a project or a Core it says so in a line."""
+    from rka_memory.ledger import core
+
+    try:
+        _print(step())
+    except core.CoreError as exc:
+        return _fail(exc)
     return 0
 
 
@@ -373,6 +421,7 @@ def cmd_mcp(args) -> int:
 
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="rka-memory", description="Validity-gated memory for Claude Code agents")
+    p.add_argument("--version", action=_Version, nargs=0, help="print the installed version and exit")
     sub = p.add_subparsers(dest="command", required=True)
 
     s = sub.add_parser("hook", help="Claude Code or Codex hook entrypoint (reads hook JSON on stdin)")
@@ -419,7 +468,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(fn=cmd_verdict)
 
     s = sub.add_parser("rkm", help="a typed amendment or verdict, e.g. `rka-memory rkm update r_x toolchain=pip new text`")
-    s.add_argument("words", nargs="+")
+    # Everything after `rkm` is the user's text, words that look like options included.
+    s.add_argument("words", nargs=argparse.REMAINDER)
     s.set_defaults(fn=cmd_rkm)
 
     s = sub.add_parser("tests", help="`tests pin`: make the tests you wrote your check; `tests status`: the pin and what differs from it")
@@ -450,8 +500,10 @@ def build_parser() -> argparse.ArgumentParser:
     sub.add_parser("sync", help="push unsynced ledger events into RKA Core").set_defaults(fn=cmd_sync)
     sub.add_parser("pull", help="rebuild the local ledger from RKA Core").set_defaults(fn=cmd_pull)
 
-    s = sub.add_parser("init", help="create the RKA Core project that stores the ledger")
-    s.add_argument("--name", default="rka-memory ledger")
+    s = sub.add_parser("init", help="create the RKA Core project that stores the ledger, or reconnect to it")
+    which = s.add_mutually_exclusive_group()
+    which.add_argument("--name", default="rka-memory ledger")
+    which.add_argument("--project-id", default=None, help="use this project, which an earlier `rka-memory init` made")
     s.set_defaults(fn=cmd_init)
 
     s = sub.add_parser("install-hooks", help="add rka-memory hooks to a Claude Code settings file")

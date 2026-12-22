@@ -149,11 +149,11 @@ The log directory on your machine keeps more: the full text of what tools return
 
 Each mining run covers the events no earlier run covered. A resumed session has its new events mined at its next end, or when a later session starts. A session too long for one prompt is mined in several parts of up to `miner.events_max_chars` characters, oldest first.
 
-**Skill files.** A validated procedure is written as a skill, `rka-<id>/SKILL.md`: in `<project>/.claude/skills` if it belongs to a project, where its own `.gitignore` keeps it out of git, else in `~/.claude/skills`. At L2 it loads only when you call it. At L3 it can load by itself. After you reject the record, the file goes away the next time a session is mined. To remove it at once, or when mining is off, run `rka-memory export-skills`. `skills.export_files: false` stops writing skill files.
+**Skill files.** A validated procedure is written as a skill, `rka-<id>/SKILL.md`: in `<project>/.claude/skills` if it belongs to a project, where its own `.gitignore` keeps it out of git, else in `~/.claude/skills`. At L2 it loads only when you call it. At L3 it can load by itself. The file goes away when you reject the record. New and changed files are written when a session is mined, or at once with `rka-memory export-skills`. Files you add to the directory are never deleted. `skills.export_files: false` stops writing skill files.
 
 **When an unproven record may go on trial.** `gate.k`, `gate.min_sessions` and `weights` decide that. They do not validate anything under the default rule, `gate.validation: attested`.
 
-**For tests and containers.** `hooks.background: inline` mines before the session-end hook returns, where the default starts a separate process. `RKA_MEMORY_DIR` moves the log. `RKA_MEMORY_CLOCK_FILE` or `RKA_MEMORY_NOW` simulates time.
+**For tests and containers.** `hooks.background: inline` mines before the session-end hook returns, where the default starts a separate process. `RKA_MEMORY_DIR` moves the log and the config with it, to `config.yaml` in that directory. `RKA_MEMORY_CONFIG` names a config somewhere else. `RKA_MEMORY_CLOCK_FILE` or `RKA_MEMORY_NOW` simulates time.
 
 ## Hardened install
 
@@ -205,6 +205,8 @@ rka-memory init
 ```
 
 After that the log is copied when a session ends. `core.sync_on_session_end: false` stops this.
+
+The log goes only into a project that `rka-memory init` made, so a wrong id cannot write into your other projects. On another machine, `rka-memory init --project-id <id>` uses the project you already have.
 
 ## Development
 
