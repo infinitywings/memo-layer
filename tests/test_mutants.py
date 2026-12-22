@@ -2,15 +2,30 @@
 broken with every other test still passing. Each test names the line it
 holds. The behaviour itself was right."""
 
+import fcntl
 import shutil
+import threading
 from dataclasses import replace
 
 import test_setup_records as setup
 from ledger_builder import Ledger, attested
-from rka_memory.domain import Actor, Event, FieldConstraint, Integrity, Kind, RecordKind, Scope, State, integrity
+from rka_memory.domain import (
+    GROUNDING,
+    KIND_ACTORS,
+    Actor,
+    Event,
+    FieldConstraint,
+    Integrity,
+    Kind,
+    RecordKind,
+    Scope,
+    State,
+    integrity,
+)
 from rka_memory.kernel import trials, views
 from rka_memory.kernel.labels import label, valid
 from rka_memory.ledger import guard
+from rka_memory.ledger.jsonl import JsonlLedger
 from rka_memory.world import project
 from test_attested import CHECKED, USERS_CHECK, UV, runner_records, with_users_check
 from test_hooks import base, fire, proj, spawned, user_config  # noqa: F401
@@ -164,3 +179,30 @@ def test_the_setup_record_stays_in_its_project(memory, proj, user_config, capsys
     mem = setup.session(capsys, proj, tmp_path, "s1", (setup.PLAIN, setup.NOTHING), (setup.WORKS, setup.RAN))
     [(rec, _)] = setup.observed(mem)
     assert rec.spec.scope.project.include == frozenset({str(proj)})
+
+
+def test_an_append_waits_for_the_one_under_way(tmp_path):
+    """jsonl.JsonlLedger.append: the lock. A long prompt goes out in more than
+    one write, and another process's line must not land inside it."""
+    ledger = JsonlLedger(tmp_path / "ledger.jsonl")
+    ledger.append([Event.new(Kind.SESSION_END, Actor.RUNNER, "s1", {})])
+    done = threading.Event()
+
+    def append() -> None:
+        ledger.append([Event.new(Kind.SESSION_END, Actor.RUNNER, "s2", {})])
+        done.set()
+
+    with open(ledger.path, "a") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        waiting = threading.Thread(target=append)
+        waiting.start()
+        assert not done.wait(0.3)
+        assert len(ledger.read()) == 1
+    waiting.join(10)
+    assert [e.session_id for e in ledger.read()] == ["s1", "s2"]
+
+
+def test_no_kind_that_can_ground_a_record_is_the_models_to_write():
+    """evidence.counted drops the model's events, and `Event` already refuses
+    to make one that could count: this is what the second line rests on."""
+    assert not [kind for kind in GROUNDING if Actor.MODEL in KIND_ACTORS[kind]]
