@@ -36,7 +36,7 @@ sys.path.insert(0, str(REPO / "scripts"))
 import e4_sdk_bench as e4  # noqa: E402
 import e5_bench as e5  # noqa: E402
 import e9_bench as e9  # noqa: E402
-from e10_bench import ANY_COMMAND, PLAIN_CLI, hidden_but_own  # noqa: E402
+from e10_bench import ANY_COMMAND, PLAIN_CLI, clean_scratch, hidden_but_own  # noqa: E402
 
 DATA = REPO / "workload-runs" / "e11"
 DC = DATA / "dynamic-cheatsheet"
@@ -95,6 +95,10 @@ class Run(e5.Run):
 
     def sandbox(self) -> dict[str, Any]:
         return super().sandbox() | hidden_but_own(self, self.shared / "venv")
+
+    def clean_transcripts(self) -> None:
+        super().clean_transcripts()
+        clean_scratch(self.project)
 
     async def agent(self, prompt: str, log: Path) -> dict[str, Any]:
         got = await super().agent(prompt, log)
