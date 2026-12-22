@@ -220,7 +220,8 @@ def test_the_sourced_arm_delivers_the_ungated_records_each_ending_with_its_sourc
         "- [r_read] The user wants short replies (Source: the memory system's reading of a user message,"
         " not the user's own words.)",
         "- [r_check] Register new functions in calc.OPERATIONS (Source: the user's own acceptance check, which you"
-        ' are not shown, printed: "ops check failed: the ops CLI offers only functions in calc.OPERATIONS")',
+        ' are not shown, printed: "ops check failed: the ops CLI offers only functions in calc.OPERATIONS";'
+        " the note itself is the memory system's inference, not confirmed by the user.)",
     ]
 
 

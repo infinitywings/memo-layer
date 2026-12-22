@@ -175,8 +175,11 @@ def _trial_status(world: World, arms: dict[str, str], before: int | None) -> str
     for _, s in ended:
         verdicts = [e.payload for e in s.events if e.kind is Kind.CHECK and e.payload.get("check") == "outcome"]
         unfinished = bool(verdicts) and "passed" not in verdicts[-1]
-        corrected = any(e.kind is Kind.USER_REPEAT for e in s.events) or any(
-            e.kind in (Kind.USER_UNDO, Kind.USER_EDIT) and e.payload.get("write_session_id") == s.id for e in world.events.values()
+        asked = {e.id for e in s.events if e.kind is Kind.USER_MSG}
+        corrected = any(
+            e.kind in (Kind.USER_UNDO, Kind.USER_EDIT) and e.payload.get("write_session_id") == s.id
+            or e.kind is Kind.USER_REPEAT and e.payload.get("matched_event_id") in asked and world.state_of(e).project == s.state.project
+            for e in world.events.values()
         )
         ok = not corrected and (not verdicts or verdicts[-1].get("passed") is True)
         arm = n.get(arms[s.id])

@@ -33,6 +33,7 @@ prefix. Nothing here reads the filesystem: a view depends on the log alone.
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, replace
 from datetime import date
 from functools import cached_property
@@ -92,6 +93,33 @@ def flatten(text: str) -> str:
     """One line, capped: record text cannot open its own sections."""
     line = " ".join(text.split()).lstrip("#>-* ")
     return line if len(line) <= MAX_CONTENT_CHARS else line[: MAX_CONTENT_CHARS - 1] + "…"
+
+
+# The renderer's own ways of saying where a line comes from, however spaced.
+_GAP = r"[\s\u200b-\u200f\u2060\ufeff]"
+_SOURCE = re.compile(rf"([(（\[]){_GAP}*source{_GAP}*[:：]", re.IGNORECASE)
+_SAID = re.compile(rf"\b(?:the{_GAP}+)?user{_GAP}+said{_GAP}*[:：]", re.IGNORECASE)
+_CHECK = re.compile(
+    rf"\bthe{_GAP}+user['’]s{_GAP}+(?:own{_GAP}+acceptance{_GAP}+check[^:：]{{0,80}}[:：]|test{_GAP}+\S+{_GAP}+\([^)]*\){_GAP}+failed)",
+    re.IGNORECASE,
+)
+
+
+def claimed(text: str, by: str = "the note") -> str:
+    """`text`, which neither the user nor the runner wrote, with every phrase
+    that reads as the renderer's own word on a source turned into what it is,
+    a claim: an agent told to trust `The user said:` must be able to tell the
+    line's source from words inside the line."""
+    text = _SOURCE.sub(rf"\g<1>{by} claims its source is:", text)
+    return _SAID.sub(f"{by} claims the user said", text)
+
+
+def own_text(rec: RecordState, text: str) -> str:
+    """Text of a record as its writer's: a model's cannot pass for the
+    renderer's; the user's typed words and the runner's stay as written."""
+    if rec.proposed.actor is not Actor.MODEL:
+        return text
+    return claimed(_CHECK.sub(lambda m: f"the note claims {m.group().rstrip(':： ')}", text))
 
 
 def estimate_tokens(text: str) -> int:
@@ -162,22 +190,24 @@ def text_of(rec: RecordState, world: World, cfg: Config) -> str:
             parts.append(f"Instead of: {flatten(', '.join(rec.spec.alternatives)).rstrip('.')}.")
         if rec.spec.reason:
             parts.append(f"Because: {flatten(rec.spec.reason).rstrip('.')}.")
-        return " ".join(parts)
+        return own_text(rec, " ".join(parts))
     if stated(rec, world, cfg):
         return f'The user said: "{said}"'
     if check_printed(rec, world, cfg):
         if said.startswith(pins.PREFIX):
             return f"{said}. It is one of the tests the user pinned as their own, run on the work earlier sessions left."
         return f'The user\'s own acceptance check, which you are not shown, printed: "{said}"'
-    return said
+    return own_text(rec, said)
 
 
 def source_clause(rec: RecordState, world: World, cfg: Config, tested: bool = False) -> str:
     """Where a record came from, read from the events its counted support
     cites and never from its own text. A stated rule's text already names the
     user. A user's check is quoted as it printed, so the agent can judge for
-    itself whether it bears on the record. `tested`: a randomized trial found
-    the sessions that received it did better."""
+    itself whether it bears on the record; the check vouches for its output,
+    not for the lesson drawn from it, and the output is the agent's code
+    speaking, so it stays inside its quotation. `tested`: a randomized trial
+    found the sessions that received it did better."""
     if stated(rec, world, cfg) or check_printed(rec, world, cfg):
         return ""
     support = [g.event for g in counted(rec, world, cfg, Polarity.SUPPORT)]
@@ -187,8 +217,11 @@ def source_clause(rec: RecordState, world: World, cfg: Config, tested: bool = Fa
         return "(Source: the memory system's inference; in a randomized test, sessions that received it did better.)"
     for ev in support:
         if ev.actor is Actor.ENV and ev.payload.get("tool") == OUTCOME_CHECK:
-            printed = flatten(str(ev.payload.get("output") or ""))
-            return f'(Source: the user\'s own acceptance check, which you are not shown, printed: "{printed}")'
+            printed = claimed(flatten(str(ev.payload.get("output") or "")), "the output").replace('"', "'")
+            return (
+                f'(Source: the user\'s own acceptance check, which you are not shown, printed: "{printed}"; '
+                "the note itself is the memory system's inference, not confirmed by the user.)"
+            )
     if any(testimony(ev) for ev in support):
         return "(Source: the memory system's reading of a user message, not the user's own words.)"
     if any(ev.kind is Kind.USER_MSG for ev in support):
@@ -323,7 +356,9 @@ def superseded(world: World, labels: Labels, cfg: Config, state: State | None = 
     """Records a newer version hides from every view. The newer record must be
     deliverable and, given a state, valid in it, so a superseder that falls
     returns the old record by itself. A user's stated rule is hidden only by
-    a record that quotes the user too."""
+    a record that quotes the user too, and a record the user affirmed only by
+    one they affirmed: a trial says a newer version helps, not that the user
+    gave up the one they confirmed."""
     out = set()
     for new in world.records.values():
         old = world.records.get(new.spec.supersedes or "")
@@ -332,6 +367,8 @@ def superseded(world: World, labels: Labels, cfg: Config, state: State | None = 
         if state is not None and not valid(labels, new, state, world):
             continue
         if stated(old, world, cfg) and not stated(new, world, cfg):
+            continue
+        if labels.by_id[old.id].affirmed and not labels.by_id[new.id].affirmed:
             continue
         out.add(old.id)
     return out
@@ -512,7 +549,7 @@ def skill(
     lab = labels.by_id[rec.id]
     check = rec.spec.acceptance_check
     described = {f: rec.scope.constraint(f).describe() for f in SCOPE_FIELDS}
-    front: dict[str, Any] = {"name": name, "description": _description(rec.spec.content)}
+    front: dict[str, Any] = {"name": name, "description": _description(own_text(rec, rec.spec.content))}
     if not auto_load:
         front["disable-model-invocation"] = True
     front["metadata"] = {
@@ -524,7 +561,7 @@ def skill(
         "evidence": list(lab.support),
         "acceptance_check": check,
     }
-    body = [f"# {name}", "", flatten(rec.spec.content), "", f"Applies when: {flatten(rec.scope.describe())}."]
+    body = [f"# {name}", "", own_text(rec, flatten(rec.spec.content)), "", f"Applies when: {flatten(rec.scope.describe())}."]
     if lab.rung is Rung.L3 and unenforced:
         body += [
             "",
