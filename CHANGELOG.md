@@ -66,7 +66,7 @@ Follow "Upgrade" in [INSTALL.md](INSTALL.md), start new sessions, and run `rka-m
 
 ### What the agent sees and may do
 
-- What the memory system wrote is shown as `Note: "..."`, followed by its source, so its text cannot imitate the source. A lesson that rests on what your check printed says that you have not confirmed it.
+- What the memory system wrote is shown as `Note: "..."`, followed by its source, so its text cannot imitate the source. A lesson that a model drew from what your check printed is called an inference that nobody confirmed. Its source no longer names your check, because on one model that made a wrong lesson more likely to be followed (docs/E18.md).
 - `memory_packet` serves the project your session runs in and says which. Asked for another one, it returns an error and no lessons. Without a session id it hands out no lesson on trial.
 - `memory_explain` gives an agent only the level and the reason of a record that is not in force. You read its text with `rka-memory explain <id>`.
 - `rkm confirm` answers with the line that agents will read, or says why none does.

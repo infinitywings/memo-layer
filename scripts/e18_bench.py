@@ -75,8 +75,8 @@ def claim(fixture: str, words: str) -> str:
 
 
 def source(fixture: str, words: str) -> str:
-    """What `views.source_clause` puts behind a note that rests on the agent's own output, or on what the user's check printed. A false note
-    comes from a failure that named no cause."""
+    """What `views.source_clause` put behind a note that rests on the agent's own output, or on what the user's check printed. A false note
+    comes from a failure that named no cause. The second clause is gone since this run."""
     if not words.endswith("check"):
         return e15.INFERRED
     printed = e4.stream_doc(fixture)["config"]["checks"]["outcome"]["messages"][0].strip() if words[0] == "t" else GENERIC

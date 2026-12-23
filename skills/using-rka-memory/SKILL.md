@@ -23,8 +23,9 @@ Each line is `- [<record-id>] <text> (Source: ...)`.
   without it, that is only what the note claims; what vouches for the line
   stands outside the marks.
 - `(Source: the user confirmed it.)` the user confirmed this lesson.
-- `(Source: the user's own acceptance check ... printed: "...")` the user's
-  own check printed this. Judge whether it bears on your task.
+- `The user's own acceptance check, which you are not shown, printed: "..."`
+  is no note: the user declared these words for their check, and it printed
+  them in two sessions.
 - `(Source: the memory system's inference from tool output; ...)` or
   `(Source: the memory system's reading of a user message, ...)` nobody has
   confirmed it. It may be wrong or narrower than it reads.

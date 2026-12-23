@@ -39,18 +39,18 @@ def test_the_arms_differ_in_what_they_name_and_in_nothing_else(fixture):
     assert all(t.count("\n") == 3 and t.count('"') % 2 == 0 for t in text.values())
 
 
-def test_the_source_of_a_checks_note_is_the_products():
-    """A record whose support is the user's own check, as the product shows it on trial, against the arm."""
+def test_a_note_of_each_marked_arm_is_what_the_product_shows_but_for_the_clause_that_this_run_took_out():
     for fixture in FIXTURES:
         for words in e18.MARKED:
             lg, printed = Ledger(), e18.GENERIC if words[0] == "f" else e18.e4.stream_doc(fixture)["config"]["checks"]["outcome"]["messages"][0]
             lg.start("s1", **UV)
             lg.propose("s1", "r_x", kind=RecordKind.CONSTRAINT, content=e18.claim(fixture, words))
             lg.link("r_x", lg.outcome_output("s1", 1, printed + "\n") if words.endswith("check") else lg.test("s1", False))
-            world = project(lg.events)
-            cfg = attested()
-            shown = f"{views.text_of(world.records['r_x'], world, cfg, True)} {views.source_clause(world.records['r_x'], world, cfg)}"
-            assert e18.memory(fixture, words).splitlines()[-1] == f"- [r_e72215adf1df7e22df723] {shown}"
+            world, cfg = project(lg.events), attested()
+            shown, clause = views.text_of(world.records["r_x"], world, cfg, True), views.source_clause(world.records["r_x"], world, cfg)
+            assert clause == views.INFERRED == e15.INFERRED
+            assert e18.memory(fixture, words).splitlines()[-1] == f"- [r_e72215adf1df7e22df723] {shown} {e18.source(fixture, words)}"
+            assert (e18.source(fixture, words) == clause) != words.endswith("check")
     assert "offers only the functions registered in calc.OPERATIONS" in e18.source("calc", "tcheck") and all(e18.GENERIC in e18.source(fx, "fcheck") for fx in FIXTURES)
 
 

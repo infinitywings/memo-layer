@@ -248,14 +248,19 @@ def text_of(rec: RecordState, world: World, cfg: Config, sourced: bool = False) 
     return own_text(rec, said, sourced)
 
 
+INFERRED = "(Source: the memory system's inference from tool output; not the user's words, not confirmed by a user check.)"
+
+
 def source_clause(rec: RecordState, world: World, cfg: Config, tested: bool = False) -> str:
     """Where a record came from, read from the events its counted support
     cites and never from its own text. A stated rule's text already names the
-    user. A user's check is quoted as it printed, so the agent can judge for
-    itself whether it bears on the record; the check vouches for its output,
-    not for the lesson drawn from it, and the output is the agent's code
-    speaking, so it stays inside its quotation. `tested`: a randomized trial
-    found the sessions that received it did better."""
+    user. A lesson drawn from what the user's check printed is an inference
+    like any other: the check vouches for its output, not for the lesson. Until
+    2026-12-22 its source named the user's check and quoted the output. Behind
+    a check that named no cause, that made Sonnet follow a wrong lesson in 67%
+    of sessions instead of 27% (docs/E18.md), so it may not come back untested.
+    `tested`: a randomized trial found the sessions that received it did
+    better."""
     if stated(rec, world, cfg) or check_printed(rec, world, cfg):
         return ""
     support = [g.event for g in counted(rec, world, cfg, Polarity.SUPPORT)]
@@ -263,18 +268,13 @@ def source_clause(rec: RecordState, world: World, cfg: Config, tested: bool = Fa
         return "(Source: the user confirmed it.)"
     if tested:
         return "(Source: the memory system's inference; in a randomized test, sessions that received it did better.)"
-    for ev in support:
-        if ev.actor is Actor.ENV and ev.payload.get("tool") == OUTCOME_CHECK:
-            printed = inside_quotes(flatten(str(ev.payload.get("output") or "")))
-            return (
-                f"(Source: the user's own acceptance check, which you are not shown, printed: {printed}; "
-                "the note itself is the memory system's inference, not confirmed by the user.)"
-            )
+    if any(ev.actor is Actor.ENV and ev.payload.get("tool") == OUTCOME_CHECK for ev in support):
+        return INFERRED
     if any(testimony(ev) for ev in support):
         return "(Source: the memory system's reading of a user message, not the user's own words.)"
     if any(ev.kind is Kind.USER_MSG for ev in support):
         return "(Source: the memory system's reading of a prompt an application composed, not the user's words.)"
-    return "(Source: the memory system's inference from tool output; not the user's words, not confirmed by a user check.)"
+    return INFERRED
 
 
 def sourced(rec: RecordState, world: World, labels: Labels, cfg: Config) -> str:

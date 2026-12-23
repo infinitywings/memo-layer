@@ -27,7 +27,9 @@ and replay.
 - **Saying where a record came from changes what the agent does.** On
   identical records, a source clause raised uptake of a true record the
   repository does not show from 8% to 71%, and cut following of false
-  inferred claims from 92% to 24% (E1). Even with an honest source, a
+  inferred claims from 92% to 24% (E1). (These were two clauses. The one behind the
+  true record quoted the user's check. E18 found that it raises following of a
+  wrong lesson too, on Sonnet from 27% to 67%, and it was taken out.) Even with an honest source, a
   quarter of false inferences were still followed. E1 did not separate the
   clause from the header: the records without sources stood under one that
   said to follow them, and on most models tried an order alone can carry a
