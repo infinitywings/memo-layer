@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 412" width="840" height="412" role="img" aria-labelledby="title desc">
 <title id="title">How a lesson reaches a later session</title>
-<desc id="desc">Three sources of evidence. The user&#x27;s own words, and a check the user owns, can validate a lesson: plain code at the gate lets it into later sessions with its source shown. What the agent produced, its notes, tool output and own test runs, only makes a hypothesis, which is held. A hypothesis can still pass through a randomized trial scored by the user&#x27;s check. Every event is kept in an append-only log on the user&#x27;s machine, tagged with who produced it.</desc>
+<desc id="desc">Three sources of evidence. The user&#x27;s own words, and a check the user owns, can validate a lesson: plain code at the gate lets it into later sessions with its source shown. What the agent produced, its notes, tool output and own test runs, only makes a hypothesis, which is held. The user can still let it in by typing rkm confirm. Every event is kept in an append-only log on the user&#x27;s machine, tagged with who produced it.</desc>
 <style>text{font-family:system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif;fill:#191919}.m{font-family:ui-monospace, SFMono-Regular, Menlo, Consolas, monospace}</style>
 <defs><marker id="a-agent" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#e55f1d"/></marker><marker id="a-check" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#009e7f"/></marker><marker id="a-line" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8a8a8a"/></marker><marker id="a-user" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#257de0"/></marker></defs>
 <rect width="840" height="412" rx="10" fill="#ffffff"/>
@@ -31,10 +31,9 @@
 <rect x="388" y="270" width="148" height="60" rx="8" fill="#fef0e8" stroke="#e55f1d" stroke-width="1.5"/>
 <text x="462" y="296" font-size="15" font-weight="600" text-anchor="middle" style="fill:#191919">Hypothesis</text>
 <text x="462" y="316" font-size="13" font-weight="400" text-anchor="middle" style="fill:#5b5b5b">held, not trusted</text>
-<path d="M538 300H566V214H543" fill="none" stroke="#009e7f" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#a-check)"/>
-<text x="580" y="276.0" font-size="13" font-weight="400" text-anchor="start" style="fill:#5b5b5b">Randomized trial: half of the</text>
-<text x="580" y="294.2" font-size="13" font-weight="400" text-anchor="start" style="fill:#5b5b5b">sessions see it, and your check</text>
-<text x="580" y="312.4" font-size="13" font-weight="400" text-anchor="start" style="fill:#5b5b5b">scores the difference</text>
+<path d="M538 300H566V214H543" fill="none" stroke="#257de0" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="6 5" marker-end="url(#a-user)"/>
+<text x="580" y="276.0" font-size="13" font-weight="400" text-anchor="start" style="fill:#5b5b5b">No session sees it unless you</text>
+<text x="580" y="294.2" font-size="13" font-weight="400" text-anchor="start" style="fill:#5b5b5b">let it in: rkm confirm &lt;id&gt;</text>
 <path d="M538 124H596" fill="none" stroke="#8a8a8a" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" marker-end="url(#a-line)"/>
 <rect x="604" y="48" width="212" height="152" rx="8" fill="#f6f7f9" stroke="#d9dce0" stroke-width="1"/>
 <text x="620" y="74" font-size="13" font-weight="400" text-anchor="start" style="fill:#5b5b5b">Next session starts with</text>

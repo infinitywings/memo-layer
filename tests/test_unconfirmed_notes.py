@@ -1,5 +1,5 @@
-"""No note that a model wrote and nobody confirmed reaches an agent with trials off, and the user sees what they vouch for
-(docs/DESIGN_V4.md Section 5b)."""
+"""No note that a model wrote and nobody confirmed reaches an agent with trials off, as they are by default, and the user
+sees what they vouch for (docs/DESIGN_V4.md Section 5b)."""
 
 import json
 import shutil
@@ -11,6 +11,7 @@ import yaml
 
 from ledger_builder import Ledger
 from rka_memory import cli, commands
+from rka_memory import config as config_mod
 from rka_memory.domain import FieldConstraint, RecordKind, Scope, State
 from rka_memory.kernel import trials, views
 from rka_memory.ledger import hooks
@@ -18,6 +19,8 @@ from rka_memory.mcp import server
 from rka_memory.skills.export import export_skills
 from test_attested_routes import PROC, follow, opened, won
 from test_fix_trust import HERE, READY, UV, begin, candidate, default
+
+pytestmark = pytest.mark.trials  # each test here switches them off itself
 
 DEMAND = "A change that goes against this is not done."
 OFF = {"trials": {"enabled": False}}
@@ -242,3 +245,16 @@ def test_what_a_note_says_cannot_act_on_the_terminal(memory, monkeypatch, capsys
     assert cli.main(["explain", "r_a"]) == 0
     out = capsys.readouterr().out
     assert all(ch.isprintable() or ch == "\n" for ch in out) and json.loads(out)["record"]["content"] == nasty
+
+
+def test_trials_are_off_unless_the_user_switches_them_on(tmp_path):
+    """The PI's decision D8 (docs/DESIGN_V4.md Section 8). A saved run that does not name the setting had them on."""
+    assert not config_mod.load(path=config_mod.DEFAULT_PATH).trials.enabled and not config_mod.TrialConfig().enabled
+    saved = tmp_path / "config.yaml"
+    assert config_mod.load_saved(saved).trials.enabled
+    saved.write_text("trials: {entry: open}\n")
+    assert not config_mod.load(saved).trials.enabled
+    trials_of = config_mod.load_saved(saved, {"gate": {"k": 3}}).trials
+    assert (trials_of.enabled, trials_of.entry) == (True, "open") and config_mod.load_saved(saved, {"gate": {"k": 3}}).gate.k == 3
+    saved.write_text("trials: {enabled: false}\n")
+    assert not config_mod.load_saved(saved).trials.enabled

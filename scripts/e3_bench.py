@@ -222,6 +222,7 @@ def memory_config(ledger_dir: Path, *, model: str, base_url: str, notepad_on: bo
         "core": {"url": "http://127.0.0.1:9", "sync_on_session_end": False},
         "skills": {"dir": str(ledger_dir / "skills"), "export_files": False},
         "miner": backend,
+        "trials": {"enabled": True},  # as registered; off by default since 2026-12-22
         "notepad": {**backend, "assistant_turns": True} if notepad_on else {"backend": "none"},
     }
     return config_mod.load(path=config_mod.DEFAULT_PATH, overrides=over)

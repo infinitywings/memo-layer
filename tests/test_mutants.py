@@ -7,6 +7,8 @@ import shutil
 import threading
 from dataclasses import replace
 
+import pytest
+
 import test_setup_records as setup
 from ledger_builder import Ledger, attested
 from rka_memory.domain import (
@@ -65,6 +67,7 @@ def test_a_pinned_sentence_the_runner_did_not_report_attests_nothing():
     assert label(world, c, lg.clock).by_id["r_x"].rung.value == "L1"
 
 
+@pytest.mark.trials
 def test_sessions_that_changed_their_tests_cannot_promote_a_record():
     """trials.evaluate_sequential: a suspect session counts against."""
     lg, rid = on_trial([("treated", True, 0.5), ("withheld", False, 0.5)] * 4)
@@ -74,6 +77,7 @@ def test_sessions_that_changed_their_tests_cannot_promote_a_record():
     assert trials.evaluate_sequential(world.records[rid], world, attested(**CHECK), every).status != "positive"
 
 
+@pytest.mark.trials
 def test_one_withheld_session_is_not_enough_to_promote():
     """trials.evaluate_sequential: `min_per_arm`."""
     lg, rid = on_trial([("withheld", False, 0.5)] + [("treated", True, 0.5)] * 14)
@@ -113,6 +117,7 @@ def test_the_status_report_reads_this_projects_check(pinned, capsys, tmp_path): 
     assert views.status(world, mem.cfg, world.sessions["s1"].state) and views.status(world, mem.cfg, state) == ()
 
 
+@pytest.mark.trials
 def test_a_candidate_is_on_trial_only_where_it_applies(memory):
     """service._trial_arms: no coin in a project outside the record's scope."""
     memory.cfg = replace(attested(**CHECK), ledger_dir=memory.cfg.ledger_dir, skills_dir=memory.cfg.skills_dir)
@@ -144,6 +149,7 @@ def test_an_applications_prompt_is_not_labelled_a_user_message():
     assert "a prompt an application composed" in views.source_clause(world.records["r_x"], world, c)
 
 
+@pytest.mark.trials
 def test_a_line_on_trial_does_not_claim_the_trial_passed():
     """views.packet: only a positive trial says that sessions did better."""
     lg, rid = on_trial([("treated", True, 0.5)])
@@ -152,6 +158,7 @@ def test_a_line_on_trial_does_not_claim_the_trial_passed():
     assert rid in text and "did better" not in text
 
 
+@pytest.mark.trials
 def test_a_trials_winner_says_what_vouches_for_it():
     """views.source_clause: the other side of the line above."""
     lg, rid = on_trial([("treated", True, 0.5), ("withheld", False, 0.5)] * 4)

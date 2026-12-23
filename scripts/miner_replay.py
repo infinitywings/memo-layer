@@ -65,7 +65,7 @@ def config_for(ledger: Path, tmp: Path) -> config_mod.Config:
         "core": {"sync_on_session_end": False},
         "miner": backends.deepseek_miner(),
     }
-    return config_mod.load(path=run_config if run_config.is_file() else None, overrides=overrides)
+    return config_mod.load_saved(run_config, overrides)
 
 
 def _relations(raw: dict[str, Any]) -> dict[str, Any]:

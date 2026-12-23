@@ -67,7 +67,7 @@ def ledger_facts(run_dir: Path, rows: list[dict]) -> dict:
     from rka_memory.kernel.labels import label
 
     world = project(JsonlLedger(path).read())
-    cfg = config_mod.load(path=run_dir / "ledger" / "config.yaml")
+    cfg = config_mod.load_saved(run_dir / "ledger" / "config.yaml")
     # At the run's own simulated time: read at today's, every record would look years stale.
     labels = label(world, cfg, datetime.fromisoformat((run_dir / "clock").read_text().strip()))
     repo_of = {r["sid"]: r["repo"] for r in rows}

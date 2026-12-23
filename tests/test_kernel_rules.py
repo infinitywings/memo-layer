@@ -45,6 +45,7 @@ def test_two_strong_events_in_two_sessions_promote_a_fact_to_l2():
     assert rung_reason(lg, "r_a") == ("L2", "independent grounding in enough distinct sessions")
 
 
+@pytest.mark.trials
 @pytest.mark.threshold
 def test_the_same_evidence_puts_a_constraint_into_a_trial_at_l1():
     lg = Ledger()
@@ -354,6 +355,7 @@ def test_a_confirmed_procedure_reaches_l3_then_retires_on_a_failed_acceptance_ch
     assert rung_reason(lg, "r_proc") == ("L4", "acceptance check failed after the skill was used")
 
 
+@pytest.mark.trials
 @pytest.mark.threshold
 def test_a_procedure_backed_by_outcomes_alone_stays_l1_in_a_trial():
     lg = Ledger()
@@ -547,6 +549,7 @@ def test_a_statement_the_message_does_not_bear_out_weighs_as_a_plain_message(sai
     assert [round(g.weight, 2) for g in counted(world.records["r_sum"], world, cfg(), Polarity.SUPPORT)] == [0.33]
 
 
+@pytest.mark.trials
 def test_a_standing_restatement_in_other_words_weighs_like_a_confirm_but_does_not_affirm():
     lg = Ledger()
     summary_rule(lg, content="Finish every reply with a Summary line")

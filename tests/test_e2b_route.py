@@ -59,6 +59,7 @@ def why_and_trial(lg: Ledger, **cfg) -> tuple[str, str | None]:
     return lab.reason, lab.trial
 
 
+@pytest.mark.trials
 def test_open_entry_puts_a_hypothesis_on_trial_at_once_but_only_with_a_check():
     lg = hypothesis()
     assert why_and_trial(lg, **CHECK) == ("hypothesis: model-made support only", None)
@@ -66,6 +67,7 @@ def test_open_entry_puts_a_hypothesis_on_trial_at_once_but_only_with_a_check():
     assert why_and_trial(lg, **OPEN)[1] == "open"
 
 
+@pytest.mark.trials
 def test_an_open_entry_trial_that_hurts_the_check_goes_on_hold():
     lg = hypothesis()
     for i in range(6):
@@ -84,6 +86,7 @@ def test_entry_must_be_threshold_or_open():
         attested(trials={"entry": "always"})
 
 
+@pytest.mark.trials
 def test_a_treated_line_the_budget_leaves_out_is_logged(memory):
     memory.cfg = replace(attested(**OPEN), ledger_dir=memory.cfg.ledger_dir, skills_dir=memory.cfg.skills_dir, budget_tokens=20)
     memory.append(*hypothesis().events)

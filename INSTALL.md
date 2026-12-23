@@ -7,9 +7,8 @@ skip a check because the step that came before it printed no error.
 
 rka-memory records what happens in agent sessions in a local ledger
 (`~/.rka-memory/ledger.jsonl`). A lesson reaches the agent only after
-the user states or confirms it, the user's own check reports it in two
-sessions, or it passes a randomized trial scored by that check. The agent's
-own test runs and tool output can only suggest one. Sessions in every installed agent share
+the user states or confirms it, or the user's own check reports it in two
+sessions. The agent's own test runs and tool output can only suggest one. Sessions in every installed agent share
 one ledger.
 
 | Agent | What this release installs | Learns from its sessions | Receives memory |

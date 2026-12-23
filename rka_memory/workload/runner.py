@@ -465,6 +465,8 @@ class StreamRun:
             # SKILL.md files in reach would hand them to every session
             "skills": {"dir": str(p.skills), "export_files": False},
             "packet": {"arms": ["gated"]},
+            # On when these streams were written and registered; a stream that tests today's default says `false`.
+            "trials": {"enabled": True},
         }
         if AGENT_PYTHON.exists():
             # well inside the plugin's hook timeout, which session-end mining shares
@@ -606,7 +608,7 @@ class StreamRun:
         (docs/E2C.md Section 4). Each line and its decision is logged."""
         p = self.paths
         # The image's RKA_MEMORY_DIR names the stack's ledger, not this run's.
-        cfg = replace(config_mod.load(path=p.config), ledger_dir=p.ledger_dir)
+        cfg = replace(config_mod.load_saved(p.config), ledger_dir=p.ledger_dir)
         name = f"review {n} ({action.policy})"
         if cfg.review_per_session < 1:
             self.check(s.label, name, False, "review.per_session is 0, so the list is off")
@@ -662,11 +664,11 @@ class StreamRun:
         self.check(s.label, "session mined", sid is not None and world.sessions[sid].mined, why[-1:] or "")
         if self.arms == ("notepad",):
             # The image's RKA_MEMORY_DIR names the stack's ledger, not this run's.
-            cfg = replace(config_mod.load(path=p.config), ledger_dir=p.ledger_dir)
+            cfg = replace(config_mod.load_saved(p.config), ledger_dir=p.ledger_dir)
             failed = [r["error"] for r in notepad.log(cfg) if r["session_id"] == sid and not r["ok"]]
             self.check(s.label, "notepad curated", sid is not None and notepad.curated(cfg, sid), failed[-1:] or "")
         if sid is not None:
-            gaps = [t.record_id for t in graph.traces(world, config_mod.load(path=p.config), sid) if not t.evidence]
+            gaps = [t.record_id for t in graph.traces(world, config_mod.load_saved(p.config), sid) if not t.evidence]
             self.check(s.label, "every delivered record traces to evidence", not gaps, gaps[:3])
         if self.stream.model == "scripted":
             problems = [msg for r in mock.requests(s.label) for msg in r.get("problems") or ()]

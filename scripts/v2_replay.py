@@ -36,7 +36,7 @@ AT_LEAST = {Rung.L2, Rung.L3}
 def load(path: Path):
     events = [Event.from_json(json.loads(line)) for line in path.read_text().splitlines() if line.strip()]
     run = path.parent.parent
-    cfg = config_mod.load(path=run / "config.yaml") if (run / "config.yaml").exists() else config_mod.load()
+    cfg = config_mod.load_saved(run / "config.yaml")
     return events, cfg, run.name
 
 

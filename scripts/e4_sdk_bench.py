@@ -195,6 +195,7 @@ class Run:
             # the stream's prompts stand in for a person typing them
             "prompts": {"author": "user"},
             "skills": {"dir": str(self.out / "skills"), "export_files": False},
+            "trials": {"enabled": True},  # as registered; off by default since 2026-12-22
             "checks": {"isolation": {"python": str(self.python), "confine": confined_prefix(self.deny),
                                      "dir": str(self.scratch), "budget_seconds": 240}},
         }

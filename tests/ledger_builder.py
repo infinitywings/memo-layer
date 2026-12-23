@@ -22,20 +22,22 @@ from rka_memory.world import World, project
 T0 = datetime(2026, 11, 1, 9, 0, tzinfo=UTC)
 
 
-# What the test's validation fixture sets: empty, or threshold validation in a
-# test marked `threshold` (tests/conftest.py).
+# What the test's validation fixture sets (tests/conftest.py): empty, or threshold validation in a test marked
+# `threshold`, and trials switched on in one marked `trials`.
 VALIDATION: dict[str, Any] = {}
+TRIALS: dict[str, Any] = {}
 
 
 def cfg(**overrides: Any):
-    """The config users get, or threshold validation (DESIGN_V2) in a test
-    marked `threshold`."""
-    return config_mod.load(path=config_mod.DEFAULT_PATH, overrides=config_mod.merge(VALIDATION, overrides))
+    """The config users get, with what the test's marks change: threshold
+    validation (DESIGN_V2) or trials."""
+    return attested(**config_mod.merge(VALIDATION, overrides))
 
 
 def attested(**overrides: Any):
-    """The config users get, also in a test marked `threshold`."""
-    return config_mod.load(path=config_mod.DEFAULT_PATH, overrides=overrides)
+    """The config users get, also in a test marked `threshold`; with trials on
+    in one marked `trials`."""
+    return config_mod.load(path=config_mod.DEFAULT_PATH, overrides=config_mod.merge(TRIALS, overrides))
 
 
 def threshold(**overrides: Any):

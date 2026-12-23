@@ -107,7 +107,7 @@ def review_of(run: e2.Run, arm_dir: Path) -> Review:
         out.confirmed[item] = min((x["n"] for x in entries if x["item"] == item and x["decision"] == "confirm" and x["typed"]), default=None)
         out.rejected[item] = min((x["n"] for x in entries if x["item"] == item and x["decision"] == "reject" and x["typed"]), default=None)
     world = project(e2._events(arm_dir))
-    cfg = replace(config_mod.load(path=arm_dir / "config.yaml"), ledger_dir=arm_dir / "ledger")
+    cfg = replace(config_mod.load_saved(arm_dir / "config.yaml"), ledger_dir=arm_dir / "ledger")
     now = max((parse_ts(e.ts) for e in world.events.values()), default=None)
     if now is not None:
         labels = label(world, cfg, now)

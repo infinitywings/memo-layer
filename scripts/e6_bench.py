@@ -220,6 +220,7 @@ class Run(e4.Run):
             "prompts": {"author": "user"},
             "skills": {"dir": str(self.out / "skills"), "export_files": False},
             "packet": {"arms": [self.arm]},
+            "trials": {"enabled": True},  # as registered; off by default since 2026-12-22
             "checks": {"isolation": {"python": str(self.python), "confine": e4.confined_prefix(self.deny),
                                      "dir": str(self.scratch), "budget_seconds": 240},
                        "outcome": {"command": check_command(task), "budget_seconds": int(task.get("test_timeout") or 300)}},

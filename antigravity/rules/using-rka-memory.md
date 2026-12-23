@@ -7,8 +7,8 @@ At the start of a task in a project, call the rka-memory `memory_packet` tool on
 
 rka-memory gives you lessons from earlier sessions in this environment. A
 lesson reaches you once the user stated or confirmed it, or the user's own
-check reported it in two sessions, or it passed a randomized trial which that
-check scores. A lesson still on trial can reach you too. Your own test runs
+check reported it in two sessions. One that nobody confirmed reaches you only
+if the user switched on trials, and then its source says so. Your own test runs
 and tool output can only suggest a lesson. Its value depends on that rule, so
 your job is to use the notes and to keep your own words out of the evidence.
 

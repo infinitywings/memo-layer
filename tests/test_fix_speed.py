@@ -178,10 +178,11 @@ def test_a_session_kept_as_one_with_no_start_still_gets_its_late_start(session, 
     assert live.events[1 + judged].state_hash == State.from_json(live.started.payload["state"]).hash(), "the prompt itself came in that state too"
 
 
+@pytest.mark.trials
 def test_a_session_start_that_counts_the_rules_not_in_force_labels_the_log_once(session, work, capsys):
     """`health.in_log` asks for the labels the gate and the packet have, also when the packet tosses a coin between them."""
     config = yaml.safe_load((session.home.parent / "config.yaml").read_text())
-    (session.home.parent / "config.yaml").write_text(yaml.safe_dump(config | CHECK | {"trials": {"entry": "open"}}))
+    (session.home.parent / "config.yaml").write_text(yaml.safe_dump(config | CHECK | {"trials": {"entry": "open", "enabled": True}}))
     log, more = session.home / "ledger.jsonl", Ledger()
     more.start("said", **{**UV, "project": str(session.root.resolve())})
     asked = more.user_msg("said", f"Don't look at the diff and {RULE}.")
@@ -462,6 +463,7 @@ def answers(world: World, config, now) -> list:
     return [labels.by_id, labels.withdrawn, packets, trials.clusters(world, list(tried), config), evidence.modified_sessions(world, config)]
 
 
+@pytest.mark.trials
 def test_labels_and_packets_are_those_of_the_plain_definitions(tmp_path, monkeypatch):
     """On random logs, under both validations, read afresh and shared."""
     logs, found = [], []

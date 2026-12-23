@@ -145,6 +145,7 @@ def follow(lg: Ledger, *sids: str) -> None:
         lg.end(sid)
 
 
+@pytest.mark.trials
 @pytest.mark.parametrize("by", ["the user", "a trial", "nobody"])
 def test_a_followed_procedure_becomes_a_skill_only_once_the_user_or_a_trial_backed_it(memory, by):
     lg = Ledger()
@@ -281,6 +282,7 @@ def test_what_the_check_attested_takes_a_new_place_once_the_user_spoke_against_i
     assert after["r_ops"].since > after["r_conf"].since
 
 
+@pytest.mark.trials
 def test_which_valid_records_retire_when_nobody_touches_them():
     """docs/LADDER.md, Retirement: only a trial's winner retires, and words the
     check printed again after the window come too late."""
@@ -329,6 +331,7 @@ def test_a_miners_restriction_withholds_nothing_whatever_failed():
 CONTRAST = [("treated", True, 0.5), ("withheld", False, 0.5)] * 4
 
 
+@pytest.mark.trials
 def test_a_session_that_changed_its_tests_or_had_a_withdrawn_record_cannot_help_a_record():
     """Read through `label`, which decides which sessions are suspect."""
     lg, rid = on_trial(CONTRAST)
@@ -351,6 +354,7 @@ def test_a_session_that_changed_its_tests_or_had_a_withdrawn_record_cannot_help_
         assert labels(run_).by_id[rid].trial == ("hold" if changed or deliver else "positive"), (changed, deliver)
 
 
+@pytest.mark.trials
 def test_support_the_miner_reads_out_of_a_trial_session_adds_nothing():
     lg, rid = on_trial([])
     before = labels(lg).by_id[rid].support
@@ -362,6 +366,7 @@ def test_support_the_miner_reads_out_of_a_trial_session_adds_nothing():
     assert labels(lg).by_id[rid].support == before
 
 
+@pytest.mark.trials
 def test_a_claim_with_one_weak_event_or_a_passing_citation_enters_no_trial():
     lg = Ledger()
     lg.start("s1", **UV)

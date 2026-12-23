@@ -4,6 +4,8 @@ no packet holds until the user confirms it."""
 
 from dataclasses import replace
 
+import pytest
+
 from ledger_builder import Ledger, attested
 from test_miner import STATE, FakeBackend, sync
 
@@ -119,6 +121,7 @@ def two_records() -> Ledger:
     return lg
 
 
+@pytest.mark.trials
 def test_a_file_claim_never_enters_a_trial_even_with_open_entry():
     lg = two_records()
     world = project(lg.events)
@@ -129,6 +132,7 @@ def test_a_file_claim_never_enters_a_trial_even_with_open_entry():
     assert trials.candidates(world, labels, attested(**OPEN)) == ["r_lesson"]
 
 
+@pytest.mark.trials
 def test_no_arm_delivers_a_file_claim_before_the_users_confirm():
     lg = two_records()
     world = project(lg.events)
@@ -140,6 +144,7 @@ def test_no_arm_delivers_a_file_claim_before_the_users_confirm():
         assert "r_claim" not in pkt.record_ids, arm
 
 
+@pytest.mark.trials
 def test_a_confirmed_file_claim_is_delivered_as_the_users_confirmed_claim(memory):
     use(memory, **OPEN)
     lg = two_records()
@@ -152,6 +157,7 @@ def test_a_confirmed_file_claim_is_delivered_as_the_users_confirmed_claim(memory
     assert line.text.endswith("(Source: the user confirmed it.)")
 
 
+@pytest.mark.trials
 def test_a_confirmed_file_claim_is_not_withdrawn_when_its_file_is_gone(memory):
     use(memory, **OPEN)
     lg = two_records()
@@ -166,6 +172,7 @@ def test_a_confirmed_file_claim_is_not_withdrawn_when_its_file_is_gone(memory):
     assert memory.labels().by_id["r_claim"].rung.value == "L2"
 
 
+@pytest.mark.trials
 def test_a_rejected_file_claim_is_withdrawn():
     lg = two_records()
     lg.reject("s1", "r_claim", "not a requirement")
@@ -173,6 +180,7 @@ def test_a_rejected_file_claim_is_withdrawn():
     assert (labels.by_id["r_claim"].rung.value, labels.by_id["r_claim"].withdrawn) == ("L4", True)
 
 
+@pytest.mark.trials
 def test_a_confirm_typed_at_the_cli_validates_a_file_claim(memory):
     from rka_memory.commands import run
     from rka_memory.service import CLI_SESSION
@@ -183,6 +191,7 @@ def test_a_confirm_typed_at_the_cli_validates_a_file_claim(memory):
     assert out == f'rka-memory recorded confirm for r_claim; now L2. Agents will read: Note: "{memory.current().records["r_claim"].spec.content}" (Source: the user confirmed it.)'
 
 
+@pytest.mark.trials
 def test_a_standing_statement_of_its_words_does_not_validate_a_file_claim():
     words = "name every test after the function it tests"
     lg = Ledger()

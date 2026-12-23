@@ -49,8 +49,9 @@ class TrialConfig:
     m: int = 3
     alpha: float = 0.05
     # A record on trial, or validated by one alone, is a note that nobody confirmed. Words inside such a note can undo
-    # the mark that says so (docs/E17.md). Off: no such note is shown, and a trial already won does not count.
-    enabled: bool = True
+    # the mark that says so (docs/E17.md). Off, the default since 2026-12-22 (docs/DESIGN_V4.md D8): no such note is
+    # shown, and a trial already won does not count.
+    enabled: bool = False
     # Sequential trials under attested validation (DESIGN_V3 step 3).
     e_threshold: float = 20.0  # promote at this wealth: 1/0.05, at most 5% null promotion at any horizon
     min_per_arm: int = 2  # sessions each arm needs before a promotion
@@ -252,6 +253,16 @@ def load(path: Path | None = None, overrides: dict[str, Any] | None = None) -> C
     if overrides:
         raw = merge(raw, overrides)
     return from_dict(raw)
+
+
+def load_saved(path: Path, overrides: dict[str, Any] | None = None) -> Config:
+    """The config of a saved run. One that does not name `trials.enabled` was
+    made before 2026-12-22, when trials were on unless switched off; the
+    runner and the benches have named it since."""
+    named = {"trials": {"enabled": True}}
+    if path.exists():
+        named = merge(named, yaml.safe_load(path.read_text()) or {})
+    return load(path, merge(named, overrides or {}))
 
 
 def load_tolerant(path: Path | None = None) -> Config:

@@ -30,4 +30,7 @@ packages = ["rka_memory"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "--strict-markers"
-markers = ["threshold: runs under gate.validation: threshold (DESIGN_V2), not the default that users get"]
+markers = [
+    "threshold: runs under gate.validation: threshold (DESIGN_V2), not the default that users get",
+    "trials: runs with trials.enabled, which is off by default (docs/DESIGN_V4.md D8)",
+]

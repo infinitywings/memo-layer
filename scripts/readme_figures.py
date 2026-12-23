@@ -169,7 +169,7 @@ HOW_TITLE = "How a lesson reaches a later session"
 HOW_DESC = (
     "Three sources of evidence. The user's own words, and a check the user owns, can validate a lesson: plain code at the gate lets it "
     "into later sessions with its source shown. What the agent produced, its notes, tool output and own test runs, only makes a "
-    "hypothesis, which is held. A hypothesis can still pass through a randomized trial scored by the user's check. "
+    "hypothesis, which is held. The user can still let it in by typing rkm confirm. "
     "Every event is kept in an append-only log on the user's machine, tagged with who produced it."
 )
 YOU = ["“From now on, always …”", "rkm confirm <id>"]
@@ -195,8 +195,8 @@ def how(t: dict[str, str], narrow: bool) -> Svg:
         s.box(388, 270, 148, 60, fill="agent_wash", stroke="agent", width=1.5)
         s.text(462, 296, "Hypothesis", 15, weight=600, anchor="middle")
         s.text(462, 316, "held, not trusted", 13, fill="ink2", anchor="middle")
-        s.arrow("M538 300H566V214H543", "check", dashed=True)
-        s.lines(580, 276, ["Randomized trial: half of the", "sessions see it, and your check", "scores the difference"], 13, fill="ink2")
+        s.arrow("M538 300H566V214H543", "user", dashed=True)
+        s.lines(580, 276, ["No session sees it unless you", "let it in: rkm confirm <id>"], 13, fill="ink2")
         s.arrow("M538 124H596", "line")
         s.box(604, 48, 212, 152, fill="card", stroke="hair")
         s.text(620, 74, "Next session starts with", 13, fill="ink2")
@@ -225,8 +225,8 @@ def how(t: dict[str, str], narrow: bool) -> Svg:
     s.box(228, 508, 146, 70, fill="agent_wash", stroke="agent", width=1.5)
     s.text(301, 538, "Hypothesis", 16, weight=600, anchor="middle")
     s.text(301, 560, "held, not trusted", 14, fill="ink2", anchor="middle")
-    s.arrow("M376 530H386V226H367", "check", dashed=True)
-    s.lines(16, 636, ["Dashed line: a randomized trial. Half of the", "sessions see it, and your check scores the", "difference."], 14.5, fill="ink2")
+    s.arrow("M376 530H386V226H367", "user", dashed=True)
+    s.lines(16, 636, ["Dashed line: no session sees a hypothesis", "unless you let it in with rkm confirm <id>."], 14.5, fill="ink2")
     s.add(f'<path d="M16 690H384" stroke="{t["hair"]}" stroke-width="1"/>')
     s.lines(16, 716, ["Underneath: an append-only log on your", "machine, tagged with who produced what."], 14.5, fill="ink2")
     return s
@@ -282,7 +282,7 @@ ROUTE_TITLE = "Roadmap: built, to finish and verify, to compare and scale"
 ROUTE: list[tuple[str, str, list[list[str]]]] = [
     ("Built", "in this repository", [
         ["Event log, lesson proposals", "and the gate"],
-        ["Rule: only your words, your", "check or a trial validate"],
+        ["Rule: only your words or", "your check validate"],
         ["Plugins for Claude Code and", "Codex, memory over MCP"],
         ["Test report after a failed", "check (needs setup)"],
     ]),
@@ -295,7 +295,6 @@ ROUTE: list[tuple[str, str, list[list[str]]]] = [
     ("Then: compare and scale", "open research", [
         ["Published memory systems", "as baselines"],
         ["A second public benchmark"],
-        ["Many trials at once"],
         ["A real CI suite as the check"],
         ["An agent that tries to tamper"],
     ]),

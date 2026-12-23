@@ -28,7 +28,7 @@ rka-memory is a plugin for Claude Code, with support for some other agents. It l
 | Goal | What it means |
 |---|---|
 | **Carry what helps** | A rule you stated, or a failure your tests reported twice, is still there next week. |
-| **Hold back guesses** | A lesson with no outside support stays out of later sessions, unless it is on trial. |
+| **Hold back guesses** | A lesson that neither you nor your check confirmed stays out of later sessions. |
 | **Stay open to inspection** | Every lesson shows its source, and you can trace it to the events behind it. |
 
 ## How it works
@@ -37,7 +37,7 @@ rka-memory is a plugin for Claude Code, with support for some other agents. It l
   <source media="(max-width: 1011px) and (prefers-color-scheme:dark)" srcset="docs/assets/readme/how-it-works-dark-narrow.svg">
   <source media="(max-width: 1011px)" srcset="docs/assets/readme/how-it-works-light-narrow.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/how-it-works-dark.svg">
-  <img src="docs/assets/readme/how-it-works-light.svg" alt="Your words and your check go to a gate run by plain code, which lets a lesson into the next session with its source shown. What the agent produced becomes a hypothesis that is held. It can still pass through a randomized trial scored by your check. Every event is kept in an append-only log on your machine.">
+  <img src="docs/assets/readme/how-it-works-light.svg" alt="Your words and your check go to a gate run by plain code, which lets a lesson into the next session with its source shown. What the agent produced becomes a hypothesis that is held. You can still let it in by typing rkm confirm. Every event is kept in an append-only log on your machine.">
 </picture>
 
 1. **Record.** Hooks write prompts, tool calls, results and file changes to a log on your machine. Code, not a model, marks who produced each event.
@@ -46,19 +46,16 @@ rka-memory is a plugin for Claude Code, with support for some other agents. It l
    - you state it as a standing rule, such as "from now on, always …"
    - you type `rkm confirm <id>`, or `rkm replace <id> <new text>` to put it in your own words
    - your own check fails the same way in two sessions
-   - a randomized trial shows that sessions do better with it, scored by your check
 
-The first two need no setup. The last two need [your tests set up as the check](docs/MANUAL.md#use-your-own-tests-as-the-check), which takes a Python interpreter, a sandbox and two settings.
+The first two need no setup. The last one needs [your tests set up as the check](docs/MANUAL.md#use-your-own-tests-as-the-check), which takes a Python interpreter, a sandbox and two settings.
 
 You can take any lesson out with `rkm reject <id> <reason>`.
 
 <details>
-<summary>Two things the agent sees that are not validated lessons</summary>
+<summary>What the agent can see besides validated lessons</summary>
 
-- **A lesson on trial.** About half of the sessions see it, with its source. If it rests on what your check printed, the source shows that output and says that the lesson itself is not confirmed by you. That does not make it safe: a false lesson whose own words demand to be followed was followed more often by three of six models ([E17](docs/E17.md)). `trials.enabled: false` turns trials off. A lesson that makes no difference has at most a 5% chance of ever passing its trial, so with many lessons on trial a few will pass by luck. Trials are slow: a large effect usually needs up to about 20 sessions, and a smaller one far more.
-- **A test report.** After the tests you marked as your check fail, the next session is told which ones failed. It describes the last run and is not itself kept as a rule.
-
-Both need your tests set up as the check.
+- **A test report.** After the tests you marked as your check fail, the next session is told which ones failed. It describes the last run and is not itself kept as a rule. It needs your tests set up as the check.
+- **A lesson on trial, only if you switch trials on.** `trials.enabled: true` tests a lesson that nobody confirmed: about half of the sessions see it, and your check scores the difference. Trials are off by default because an "unconfirmed" label does not make such a lesson safe. A false one whose own words demand to be followed was followed more often by three of six models, label and all ([E17](docs/E17.md)). They are also slow: a large effect usually needs up to about 20 sessions.
 
 </details>
 
@@ -68,8 +65,8 @@ Both need your tests set up as the check.
 | Level | Meaning | Does the agent get it? |
 |---|---|---|
 | L0D | Nothing but the model's own text supports it | No |
-| L1 | A hypothesis with some evidence | Only inside a trial |
-| L2 | Validated by you, your check or a trial | Yes, with its source |
+| L1 | A hypothesis with some evidence | No |
+| L2 | Validated by you or your check | Yes, with its source |
 | L3 | A validated procedure that has since worked, now a skill | Yes, loaded when relevant |
 | L4 | Rejected, replaced, failed or expired | No |
 
@@ -159,7 +156,7 @@ L2   r_001a29a6fe24f649e1871  preference  always write a one-line docstring for 
 
 Type an `rkm` command as the whole prompt. It is recorded as yours and never reaches the model. To use the short name `rka-memory` in a terminal, run this once: `uv tool install ~/.local/share/rka-memory/memo-layer`.
 
-Your own tests as the check, the test report and trials are **off after this install**. rka-memory runs your tests on code the agent wrote, so it needs a sandbox. One comes with the package, bubblewrap on Linux and `sandbox-exec` on macOS (not yet run on a Mac), and is off until you set `confine: auto`. [The manual](docs/MANUAL.md#use-your-own-tests-as-the-check) has the details.
+Your own tests as the check and the test report are **off after this install**. rka-memory runs your tests on code the agent wrote, so it needs a sandbox. One comes with the package, bubblewrap on Linux and `sandbox-exec` on macOS (not yet run on a Mac), and is off until you set `confine: auto`. [The manual](docs/MANUAL.md#use-your-own-tests-as-the-check) has the details.
 
 ### Supported agents
 
@@ -190,7 +187,7 @@ Outside interactive Claude Code, typed rules and `rkm` commands need one setting
   <source media="(max-width: 1011px) and (prefers-color-scheme:dark)" srcset="docs/assets/readme/roadmap-dark-narrow.svg">
   <source media="(max-width: 1011px)" srcset="docs/assets/readme/roadmap-light-narrow.svg">
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/roadmap-dark.svg">
-  <img src="docs/assets/readme/roadmap-light.svg" alt="Built: the event log, lesson proposals and the gate; the rule that only your words, your check or a trial validate; plugins for Claude Code and Codex, and memory over MCP; a test report after a failed check, which needs setup. Next, finish and verify: confirming a proposed lesson with a real agent and user; the test report on a second model; Codex in a live session; still to build, learning the right test command in Codex and DeepSeek Harness. Then, compare and scale: published memory systems as baselines; a second public benchmark; many trials at once; a real CI suite as the check; an agent that tries to tamper.">
+  <img src="docs/assets/readme/roadmap-light.svg" alt="Built: the event log, lesson proposals and the gate; the rule that only your words or your check validate; plugins for Claude Code and Codex, and memory over MCP; a test report after a failed check, which needs setup. Next, finish and verify: confirming a proposed lesson with a real agent and user; the test report on a second model; Codex in a live session; still to build, learning the right test command in Codex and DeepSeek Harness. Then, compare and scale: published memory systems as baselines; a second public benchmark; a real CI suite as the check; an agent that tries to tamper.">
 </picture>
 
 This is a research project, so the steps have an order but no dates. Open items are tracked in [STATUS](docs/STATUS.md#open).

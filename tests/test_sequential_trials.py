@@ -3,12 +3,16 @@ RKA jrn_01M7R3MVT74RMM4P8CFH8VR7QQ)."""
 
 from dataclasses import replace
 
+import pytest
+
 from ledger_builder import Ledger, attested
 from rka_memory.config import OutcomeConfig
 from rka_memory.domain import Actor, Event, Kind, RecordKind, State
 from rka_memory.kernel import trials
 from rka_memory.kernel.labels import label
 from rka_memory.world import project
+
+pytestmark = pytest.mark.trials
 
 UV = dict(project="/p/app", toolchain="uv", task_class="coding", model_id="m1", user_context="default")
 CHECK = {"checks": {"isolation": {"python": "python", "confine": ["confine"]}, "outcome": {"command": ["true"]}}}

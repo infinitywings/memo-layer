@@ -179,7 +179,7 @@ def summarize(arm_dir: Path) -> Run:
 
 
 def _gated(run: Run, world: World, arm_dir: Path) -> None:
-    cfg = config_mod.load(path=arm_dir / "config.yaml")
+    cfg = config_mod.load_saved(arm_dir / "config.yaml")
     cfg = replace(cfg, ledger_dir=arm_dir / "ledger")
     index = {s.session_id: s.n for s in run.sessions if s.session_id}
     ended = {world.position[s.ended.id]: index[sid] for sid, s in world.sessions.items() if s.ended is not None and sid in index}

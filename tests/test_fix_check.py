@@ -152,6 +152,7 @@ def on_trial(mem, root, verdicts):
     return trials.evaluate_sequential(world.records["r_x"], world, mem.cfg)
 
 
+@pytest.mark.trials
 def test_a_run_that_does_not_show_its_tests_helps_no_record_on_trial(home):
     """The agent chooses how the process ends after the coin is tossed. Were
     such a session a failure, the ones without the record would look worse."""
@@ -381,6 +382,7 @@ def test_the_hook_returns_while_the_check_runs_and_the_verdict_comes_later(home,
     assert len(events("s1", Kind.RECORD_PROPOSED)) == 1, "the failing test's record is proposed by the same process"
 
 
+@pytest.mark.trials
 def test_a_hook_cancelled_after_its_first_write_leaves_an_ended_session_that_owes_its_check(home, monkeypatch, capsys):
     mem = configure(home)
     root = make_project(home)
@@ -449,6 +451,7 @@ def test_the_next_session_does_not_wait_for_the_tests_to_be_run_alone(home):
     assert (rerun["on"], rerun["tests"], rerun.get("error")) == ("isolation", 2, None), "it ran on what the first session left"
 
 
+@pytest.mark.trials
 def test_a_session_that_starts_before_the_verdict_neither_gets_nor_changes_it(home, slow, monkeypatch):
     root, gate = slow
     monkeypatch.setattr(hooks, "START_WAIT_SECONDS", 1.5)
@@ -483,6 +486,7 @@ def test_while_a_check_is_owed_the_report_of_the_one_before_is_not_shown(home, s
     assert views.status(mem.world(), mem.cfg, state) == ()
 
 
+@pytest.mark.trials
 def test_a_project_copied_after_another_session_started_judges_nothing(home):
     """The detached process came late, as after a crash: the check stays due, which counts against a trial."""
     mem = configure(home)
@@ -503,6 +507,7 @@ def test_a_project_copied_after_another_session_started_judges_nothing(home):
     assert events("s1", Kind.TOOL_RESULT) == []
 
 
+@pytest.mark.trials
 def test_a_resumed_session_keeps_its_own_start_and_its_last_end_is_the_one_judged(home):
     mem = configure(home)
     root = make_project(home)
@@ -901,6 +906,7 @@ def test_the_reasons_a_check_cannot_run_are_named(home, monkeypatch):
     assert "holds it" in checks.cannot_run(cfg, home)
 
 
+@pytest.mark.trials
 def test_an_interpreter_the_session_removed_is_no_missing_setting(home):
     """The agent can remove it after the coin is tossed. The session must
     count in a trial all the same, so what the log says is not what it says

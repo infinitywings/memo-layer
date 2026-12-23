@@ -13,6 +13,7 @@ Follow "Upgrade" in [INSTALL.md](INSTALL.md), start new sessions, and run `rka-m
 - **You set `RKA_MEMORY_DIR` but not `RKA_MEMORY_CONFIG`.** The config is now `config.yaml` in that directory. Move your file there or set `RKA_MEMORY_CONFIG`. Until then the defaults apply, and they send session text to the miner.
 - **RKA Core with a project you made by hand.** Sync refuses it now. Take `core.project_id` out of the config and run `rka-memory init`.
 - **Tests you already pinned, in a project with `.pytest.ini`, `pytest.toml` or `.pytest.toml`.** Run `rka-memory tests pin` again.
+- **You set up your tests as the check and used randomized trials.** They are off now. Set `trials: {enabled: true}` to keep them. Otherwise run `rka-memory export-skills` once, and `rkm confirm <id>` on any lesson that only a trial had validated and that you want to keep; `rka-memory status` lists it at L1.
 - **Rules you stated before.** A few may fall back to L1: those whose words were cut from a sentence that negates them or asks a question, and those that rested only on 一直 or on a standing phrase inside a longer word. Look for them in `rka-memory status`. `rkm confirm <id>` settles each.
 
 ### Your rules
@@ -56,9 +57,9 @@ Follow "Upgrade" in [INSTALL.md](INSTALL.md), start new sessions, and run `rka-m
 
 ### Trials
 
+- Trials are off by default. No agent sees a lesson that neither you nor your check confirmed, and one that only a trial validated no longer counts. `trials.enabled: true` turns them on; the lines below then apply. The reason is an experiment: a false lesson marked as not confirmed was still followed more often by three of six models when its own words demanded it (docs/E17.md).
 - A lesson goes on trial only where your check can run: an outcome command or tests pinned in that project, with `checks.isolation.python` and `checks.isolation.confine` set. The record's reason says what is missing.
 - Trials score only sessions your check judged. A session whose check was cut off, or ended without a result, counts against the lesson.
-- New: `trials.enabled: false` turns trials off. Then no agent sees a lesson that neither you nor your check confirmed, and one that only a trial validated no longer counts. Run `rka-memory export-skills` after changing it.
 - An outcome is measured from the pass rate of the trial's earlier sessions instead of from one half, so a run of lucky coins no longer promotes a lesson when nearly every session passes.
 - A repeated prompt counts against the earlier session of the same project that it repeats, not the new one.
 - A procedure that a trial promoted no longer hides one you confirmed. Both are shown until you confirm the newer.

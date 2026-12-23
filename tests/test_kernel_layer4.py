@@ -19,7 +19,7 @@ from rka_memory.kernel.trials import candidates, coin
 from rka_memory.kernel.views import packet
 from rka_memory.world import project
 
-pytestmark = pytest.mark.threshold
+pytestmark = [pytest.mark.threshold, pytest.mark.trials]
 
 UV = dict(project="/p/app", toolchain="uv", task_class="coding", model_id="m1", user_context="default")
 

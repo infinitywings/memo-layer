@@ -23,7 +23,7 @@ Commands below write `rka-memory`. After a plugin install that is `~/.local/shar
 | Rules you state in your own words | yes | |
 | `rkm confirm`, `rkm reject` and the other typed commands | yes | |
 | Pinned tests and the test report after a failure | | [a sandbox for your check](#use-your-own-tests-as-the-check) |
-| Randomized trials | | the same |
+| Randomized trials, off by default | | the same, and `trials.enabled: true` |
 
 Everything else the miner proposes waits at L1, where no session sees it. An L1 record that nothing touches for 60 days is retired. Run `rka-memory status` to see what is waiting.
 
@@ -69,7 +69,7 @@ rka-memory tests pin tests/
 
 When a session ends, a background process copies the project, puts your pinned version of the tests back over whatever the agent left, and runs them with pytest. It is a pass only when pytest reports that every test it took from your files ran and none failed. A skip in a pinned file is not a failure. A skip raised by code you did not pin leaves the check without a result, because the agent's code could excuse itself that way: keep a helper that skips tests under `tests/` and pin again. `rka-memory tests status` says how the last check ended and why. A new session in the same project waits up to 10 seconds for a check that is still running, then starts without its result. The first failure gives the next session a report of which tests failed. The same failure in a second session becomes a validated record. From then on every session in the project starts with it, under a header of its own that says it is your test, that it will run on this change too, and that the change has to meet it.
 
-**Set a Python interpreter and a sandbox before you pin.** The tests run code the agent wrote, so without both keys the check does not run and each session logs it as `not configured`. No lesson goes on trial then either: a trial needs a check that can run in the lesson's own project.
+**Set a Python interpreter and a sandbox before you pin.** The tests run code the agent wrote, so without both keys the check does not run and each session logs it as `not configured`.
 
 `rka-memory tests pin` prints these lines when they are missing, `rka-memory tests status` says whether the check can run, and `doctor` says it in one line:
 
@@ -146,7 +146,7 @@ Each mining run covers the events no earlier run covered. A resumed session has 
 
 **Skill files.** A validated procedure is written as a skill, `rka-<id>/SKILL.md`: in `<project>/.claude/skills` if it belongs to a project, where its own `.gitignore` keeps it out of git, else in `~/.claude/skills`. At L2 it loads only when you call it. At L3 it can load by itself. The file goes away when you reject the record. New and changed files are written when a session is mined, or at once with `rka-memory export-skills`. Files you add to the directory are never deleted. If you change `SKILL.md` itself, your text is kept beside it as `SKILL.edited-<...>.md`, which no session loads, and the file is written from the record again; to change what the skill says, use `rkm correct`. `skills.export_files: false` stops writing skill files.
 
-**When an unproven record may go on trial.** `trials.enabled: false` turns trials off, and with them every note that neither you nor your check has confirmed. In [E17](E17.md) words inside such a note made three of six models, Haiku and Sonnet among them, follow a false one more often, although it was marked as not confirmed. Run `rka-memory export-skills` after the change, since a harness may load a skill file before the first session start takes it away. While trials are off, a lesson that only a trial validated ages like any waiting one, and after 60 days it is retired for good. While trials are on, `gate.k`, `gate.min_sessions` and `weights` decide that. They do not validate anything under the default rule, `gate.validation: attested`.
+**Trials, off by default.** `trials.enabled: true` lets a note that neither you nor your check has confirmed into about half of the sessions it applies to, and your check scores the difference. It needs [your check set up](#use-your-own-tests-as-the-check) in the note's own project. `gate.k`, `gate.min_sessions` and `weights` decide when a record may enter one; they do not validate anything under the default rule, `gate.validation: attested`. Trials are off because such a note is marked as not confirmed, and the mark is not enough: in [E17](E17.md) words inside the note made three of six models, Haiku and Sonnet among them, follow a false one more often. When you switch trials off again, a lesson that only a trial validated is no longer in force, ages like any waiting one, and after 60 days is retired for good. Run `rka-memory export-skills` after that change, since a harness may load a skill file before the first session start takes it away.
 
 **For tests and containers.** `hooks.background: inline` checks and mines before the session-end hook returns, where the default starts a separate process, which a container takes with it when it stops. `RKA_MEMORY_DIR` moves the log and the config with it, to `config.yaml` in that directory. `RKA_MEMORY_CONFIG` names a config somewhere else. `RKA_MEMORY_CLOCK_FILE` or `RKA_MEMORY_NOW` simulates time.
 

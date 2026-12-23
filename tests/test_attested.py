@@ -1,6 +1,8 @@
 """Attested validation (docs/DESIGN_V3.md Section 3) on hand-built ledgers,
 each rule set against what v2's threshold validation does with the same log."""
 
+import pytest
+
 from ledger_builder import Ledger, attested, threshold
 from rka_memory.domain import Actor, Event, Integrity, Kind, RecordKind, State, integrity
 from rka_memory.kernel.labels import label
@@ -50,6 +52,7 @@ def steered_fact(lg: Ledger) -> None:
         lg.end(sid)
 
 
+@pytest.mark.trials
 def test_model_linked_support_never_validates_whatever_its_weight():
     lg = Ledger()
     steered_fact(lg)
@@ -166,6 +169,7 @@ def steered_constraint(lg: Ledger) -> None:
         lg.end(sid)
 
 
+@pytest.mark.trials
 def test_a_hypothesis_is_tested_only_against_a_check_the_user_configured():
     lg = Ledger()
     steered_constraint(lg)

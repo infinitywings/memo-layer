@@ -19,12 +19,14 @@ def typed_prompts(monkeypatch):
 @pytest.fixture(autouse=True)
 def validation(request, monkeypatch) -> dict:
     """The part of the config that says how records are validated: nothing, so
-    a test runs under the rules users get, unless it is marked `threshold`.
-    `cfg()`, `memory` and `user_config` all read it, so one test never mixes
-    the two by accident."""
+    a test runs under the rules users get, unless it is marked `threshold`,
+    or `trials` for randomized trials switched on. `cfg()`, `memory` and
+    `user_config` all read it, so one test never mixes the two by accident."""
     chosen = {"gate": {"validation": "threshold"}} if request.node.get_closest_marker("threshold") else {}
+    on = {"trials": {"enabled": True}} if request.node.get_closest_marker("trials") else {}
     monkeypatch.setattr(ledger_builder, "VALIDATION", chosen)
-    return chosen
+    monkeypatch.setattr(ledger_builder, "TRIALS", on)
+    return chosen | on
 
 
 @pytest.fixture

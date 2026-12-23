@@ -78,7 +78,7 @@ notepad:                      # the `notepad` arm's curator, E2's model-curated 
   assistant_turns: false      # also read what the agent said (E3); off is E2's curator
 
 trials:                       # randomized trials for prescriptive records (DESIGN_V2 5.3); pre-registered by the PI
-  enabled: true               # false: the gated arm shows no note that nobody confirmed, one that only a trial validated included (docs/DESIGN_V4.md 5b)
+  enabled: false              # true: a note that nobody confirmed may be shown in about half the sessions to test it (docs/DESIGN_V4.md 5b, D8)
   q: 0.5                      # chance a candidate is delivered in a session where it applies
   m: 3                        # sessions each arm needs before the trial ends, and is decided once
   alpha: 0.05                 # level of the one-sided Fisher test the treated arm's outcomes must pass

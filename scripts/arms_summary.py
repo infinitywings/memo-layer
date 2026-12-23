@@ -30,7 +30,7 @@ from rka_memory.world import project
 
 def _world(stream_dir: Path):
     events = [Event.from_json(json.loads(line)) for line in (stream_dir / "ledger" / "ledger.jsonl").read_text().splitlines() if line.strip()]
-    return project(events), config_mod.load(path=stream_dir / "config.yaml")
+    return project(events), config_mod.load_saved(stream_dir / "config.yaml")
 
 
 def planted(stream_dir: Path) -> list[list[str]]:

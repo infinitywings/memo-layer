@@ -132,6 +132,7 @@ def told(mem, root):
     return views.status(world, mem.cfg, State(project=str(root))), cli._last_check(world, str(root))
 
 
+@pytest.mark.trials
 def test_an_earlier_sessions_late_verdict_is_not_reported_as_the_last_ones(home, monkeypatch):  # noqa: F811
     mem, root = configure(home), make_project(home)
     mem.pin_tests(str(root))
@@ -251,6 +252,7 @@ def rerun_due(lg, sid, *results):
         lg._ev(Kind.CHECK, Actor.RUNNER, sid, {"check": "modification", "on": "isolation", "passed": passed, "paths": []})
 
 
+@pytest.mark.trials
 @pytest.mark.parametrize("ends, weak", [([[True]], False), ([[True], [True]], False), ([[True], []], True), ([[], [True]], True), ([[True], [False]], True), ([[], [True, True]], False)])
 def test_a_result_answers_one_end_of_a_resumed_session(ends, weak):
     lg = Ledger()
@@ -264,6 +266,7 @@ def test_a_result_answers_one_end_of_a_resumed_session(ends, weak):
     assert (trials._owed(world.sessions["s1"]) is not None) is owed
 
 
+@pytest.mark.trials
 @pytest.mark.parametrize("flaw, status", [(None, "positive"), ("second re-run owed", "closed"), ("late start", "closed")])
 def test_the_workloads_own_recomputation_reads_these_sessions_as_the_kernel_does(flaw, status):
     lg = Ledger()
