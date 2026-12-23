@@ -607,6 +607,9 @@ def packet(
         kept.update(r.id for r in group)
         used += cost
     in_order = sorted((r for r in selected if r.id in kept), key=since)
+    # A test that failed twice stands under `PINNED_HEADER`, which asks to meet it. The report calls its lines no rule, so it leaves that test out.
+    asked = {collapse(r.spec.content) for r in in_order if reported(r)}
+    report = tuple(said for said in report if collapse(said) not in asked)
     trial = []
     for rid in treated:
         if rid in hidden or rid not in world.records:

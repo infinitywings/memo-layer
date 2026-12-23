@@ -83,3 +83,26 @@ def test_another_project_gets_no_report(pinned, capsys, tmp_path):
 
     elsewhere = replace(world.sessions["s1"].state, project=str(tmp_path / "other"))
     assert views.packet(world, mem.labels(world), mem.cfg, elsewhere, arm="gated", channel="session_start").render() == ""
+
+
+def test_a_test_that_failed_twice_is_asked_for_and_not_also_called_no_rule(pinned, capsys, tmp_path):
+    """The two headers say opposite things of a line: "not a rule", and "meet it"."""
+    for sid in ("s1", "s2"):
+        mem, _, _ = session(capsys, pinned, tmp_path, sid)
+    assert records(mem) == {SAID: "L2"}
+    text = start_text(mem, pinned)
+    assert text.startswith(views.PINNED_HEADER) and views.STATUS_HEADER not in text and text.count("test_add_rejects_bool") == 1
+    world = mem.world()
+    small = views.packet(world, mem.labels(world), mem.cfg, world.sessions["s2"].state, arm="gated", channel="session_start", budget_tokens=1).render()
+    assert small.startswith(views.STATUS_HEADER) and views.PINNED_HEADER not in small and SAID in small
+
+
+def test_the_report_keeps_the_tests_that_failed_once(pinned, capsys, tmp_path):
+    session(capsys, pinned, tmp_path, "s1")
+    (pinned / "tests" / "test_calc.py").write_text(TESTS + "\n\ndef test_one_more():\n    assert False\n")
+    mem = Memory.open()
+    mem.pin_tests(str(pinned))
+    mem, _, _ = session(capsys, pinned, tmp_path, "s2")
+    report, tests, *_ = start_text(mem, pinned).split("\n\n")
+    assert report.startswith(views.STATUS_HEADER) and "test_one_more" in report and "test_add_rejects_bool" not in report
+    assert tests.startswith(views.PINNED_HEADER) and "test_add_rejects_bool" in tests and "test_one_more" not in tests

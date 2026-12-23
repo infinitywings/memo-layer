@@ -127,7 +127,7 @@ This is SkillForge's acceptance test with an anytime-valid bound, and Anthropic'
 
 A pinned test that fails once gives a runner record that waits at L1 for a second failure. So the session that retries the task receives nothing. docs/E8.md tested delivering the runner's sentences to that session: 41 of 44 retries solved against 25 of 44 without, 17 winning pairs to 1, in fewer steps.
 
-**Rule.** While the project's last outcome check failed and the tests that failed are still in the current pin, the next session's start carries the runner's sentences for them, under a header that says this is the state of the user's last check and not a rule. It ends when a check passes those tests or the user pins again.
+**Rule.** While the project's last outcome check failed and the tests that failed are still in the current pin, the next session's start carries the runner's sentences for them, under a header that says this is the state of the user's last check and not a rule. It ends when a check passes those tests or the user pins again. Since 2026-12-23 a test that failed in two sessions leaves the report, because it then stands under the header that asks to meet it.
 
 **What does not change.** The ladder, the two-session rule for L2, and who writes the words. The report is a view of the last check's result. It is no record's rung, and it puts nothing on trial.
 
