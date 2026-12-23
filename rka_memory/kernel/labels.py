@@ -71,6 +71,7 @@ from rka_memory.kernel.evidence import (
     applicable,
     counted,
     inside,
+    is_echo,
     is_targeted,
     meets_l2,
     modified_sessions,
@@ -208,6 +209,10 @@ def _withdrawn_set(world: World, cfg: Config, reach: Reach) -> tuple[frozenset[s
         for rid in reach.dependents(root_set) - set(roots) - affirmed:
             reasons.setdefault(rid, why)
     return frozenset(reasons), reasons
+
+
+# Why a declared message that the user's check printed is not in force (docs/DESIGN_V4.md D10).
+ECHO = "the agent had written these words itself before the user's check printed them: needs the user's confirm"
 
 
 def _met(dep: str, world: World, done: Labels, withdrawn: frozenset[str]) -> bool:
@@ -416,6 +421,8 @@ def _label_one(
         return Label(rid, Rung.L0D, "a preference needs the user's own evidence", set_aside=tuple(set_aside))
     if not support:
         why = "all support was observed where an invalid dependency was delivered" if set_aside else "no counted non-model evidence"
+        if any(is_echo(link, world, cfg) for link in rec.links):
+            why = ECHO
         return Label(rid, Rung.L0D, why, set_aside=tuple(set_aside))
 
     affirmations = _affirmations(rec, world, cfg)
@@ -486,8 +493,11 @@ def _label_one(
         l2, since = True, threshold
         why = "the user's check printed its words in two sessions" if attested else "independent grounding in enough distinct sessions"
     elif attested and cfg.trials.entry == "threshold" and not meets_l2(support, cfg):
-        seen = rec.proposed.actor is Actor.RUNNER
-        why = "the user's check printed its words in one session: needs a second, or the user's confirm" if seen else "hypothesis: model-made support only"
+        why = "hypothesis: model-made support only"
+        if any(is_echo(link, world, cfg) for link in rec.links):
+            why = ECHO
+        elif rec.proposed.actor is Actor.RUNNER:
+            why = "the user's check printed its words in one session: needs a second, or the user's confirm"
     elif not attested and rec.spec.kind in DESCRIPTIVE:
         why = "independent grounding below threshold"
     elif (attested and cfg.trials.entry == "open") or meets_l2(support, cfg):

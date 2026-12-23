@@ -66,7 +66,7 @@ from rka_memory.domain import (
     testimony,
 )
 from rka_memory import pins
-from rka_memory.kernel.evidence import affirmation, counted, pinned_sentences, printed_messages, statement
+from rka_memory.kernel.evidence import affirmation, counted, is_echo, pinned_sentences, printed_messages, statement
 from rka_memory.kernel.labels import DELIVERABLE, Labels, valid
 from rka_memory.kernel.trials import check_lacks
 from rka_memory.miner.dedup import in_users_words
@@ -273,7 +273,10 @@ def declared(rec: RecordState, world: World, cfg: Config, project: str | None) -
     these."""
     if rec.spec.kind is RecordKind.DECISION or not from_check(rec, world) or not rec.scope.project.covers(project):
         return False
-    if not check_can_run(world, cfg, project) or pinned_test(rec, world, cfg, project) or not check_printed(rec, world, cfg):
+    if not check_can_run(world, cfg, project) or pinned_test(rec, world, cfg, project):
+        return False
+    # In force by the user's confirm alone where every print was the agent's own words (docs/DESIGN_V4.md D10): the words are still the user's.
+    if not check_printed(rec, world, cfg) and not any(is_echo(link, world, cfg) for link in rec.links):
         return False
     return any(collapse(m) == collapse(rec.spec.content) for m in cfg.outcome.messages)
 

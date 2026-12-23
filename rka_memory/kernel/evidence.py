@@ -37,8 +37,8 @@ from rka_memory.domain import (
     quoted,
     standing,
 )
-from rka_memory.kernel.taint import taint
-from rka_memory.world import RecordState, Session, World
+from rka_memory.kernel.taint import taint, wrote
+from rka_memory.world import Link, RecordState, Session, World
 
 # Events that name the one record they bear on: a miner cannot cite them for another.
 TARGETED_KINDS = (Kind.USER_CONFIRM, Kind.USER_REJECT, Kind.USER_AMEND, Kind.CHECK)
@@ -171,6 +171,8 @@ def statement(made_by: Event | None, ev: Event, cfg: Config, world: World | None
         # The check runs the agent's code, which can print anything; only a
         # message the user declared for the check is the user's.
         return None
+    if not user and world is not None and echoed(said["quote"], world, ev, cfg):
+        return None
     if user and made_by.payload.get("polarity") != Polarity.COUNTER.value and misquoted(text, said["quote"], cfg.gate.standing_phrases):
         return None
     if user and attested and world is not None and taint(world, said["quote"], ev, cfg.ledger_dir / "blobs"):
@@ -213,6 +215,24 @@ def declared_message(words: str, cfg: Config, world: World | None = None, ev: Ev
     # merely somewhere in what the check printed.
     reported = said in (ev.payload.get("failed") or ())
     return said if pin is not None and reported and said in pinned_sentences(world, pin) else None
+
+
+def echoed(words: str, world: World, ev: Event, cfg: Config) -> bool:
+    """The agent had written a declared message itself before the check printed
+    it, so its own code may have printed it back: that print says nothing (the
+    PI's decision of 2026-12-23, docs/DESIGN_V4.md D10). What the runner
+    reported of a pinned test is its own finding and no such print."""
+    return collapse(words) not in (ev.payload.get("failed") or ()) and wrote(world, words, ev, cfg.ledger_dir / "blobs")
+
+
+def is_echo(link: Link, world: World, cfg: Config) -> bool:
+    """The link quotes what the user's check printed, and the agent had written that itself."""
+    ev, made_by = world.events.get(link.event_id), world.events.get(link.via)
+    said = made_by.payload.get("statement") if made_by is not None else None
+    quote = said.get("quote") if isinstance(said, dict) else None
+    if ev is None or not isinstance(quote, str) or cfg.gate.validation != "attested" or integrity(ev) is not Integrity.CHECK:
+        return False
+    return declared_message(quote, cfg, world, ev) is not None and echoed(quote, world, ev, cfg)
 
 
 def printed_messages(output: str, cfg: Config) -> list[str]:
@@ -261,6 +281,8 @@ def _counted(rec: RecordState, world: World, cfg: Config, polarity: Polarity) ->
             # The session changed its own tests: its results are not strong.
             weight = min(weight, cfg.weight(Kind.TOOL_RESULT))
         said = statement(made_by, ev, cfg, world)
+        if said is None and polarity is Polarity.SUPPORT and is_echo(link, world, cfg):
+            continue
         by_model = made_by is not None and made_by.actor is Actor.MODEL
         if by_model and said is None and ev.session_id in trial:
             # The trial judges its own sessions by their outcomes: the miner's

@@ -10,7 +10,7 @@ from rka_memory.domain import Actor, Event, Kind
 from rka_memory.kernel import views
 from rka_memory.mcp import server
 from rka_memory.service import Memory
-from test_hooks import proj, spawned, user_config  # noqa: F401
+from test_hooks import base, fire, fire_codex, proj, spawned, user_config  # noqa: F401
 from test_outcome_check import confine
 from test_pinned_tests import BAD, SAID, TESTS, records, session, shown_as_tests
 
@@ -368,3 +368,135 @@ def test_an_arm_that_lists_the_record_does_not_report_it_too(memory, proj, tmp_p
     for sid in ("s1", "s2"):
         mem, _, _ = session(capsys, proj, tmp_path, sid)
         assert view(mem, sid, arm="ungated").render().count(OTHER) == 1
+
+
+# The agent's own words are no second print (docs/DESIGN_V4.md D10).
+
+
+def says(capsys, proj, tmp_path, sid, *calls):  # noqa: F811
+    """A session in which the agent makes these tool calls before its check runs."""
+    s = base(sid, proj, tmp_path)
+    fire(capsys, "SessionStart", {**s, "source": "startup"})
+    for i, (tool, given, act) in enumerate(calls):
+        use = {**s, "tool_name": tool, "tool_input": given, "tool_use_id": f"{sid}-{i}"}
+        fire(capsys, "PreToolUse", use)
+        act()
+        fire(capsys, "PostToolUse", {**use, "tool_response": {"stdout": "", "stderr": ""}})
+    fire(capsys, "SessionEnd", {**s, "reason": "other"})
+    return Memory.open()
+
+
+def written(proj, text, name="calc.py"):  # noqa: F811
+    path = proj / name
+    return "Write", {"file_path": str(path), "content": text}, lambda: path.write_text(text)
+
+
+def label_of(mem, words):
+    world = mem.world()
+    labels = mem.labels(world)
+    return next((labels.by_id[r.id].rung.value, labels.by_id[r.id].reason) for r in world.records.values() if r.spec.content == words)
+
+
+ECHO = ("L1", "the agent had written these words itself before the user's check printed them: needs the user's confirm")
+
+
+def test_a_print_of_words_the_agent_wrote_is_no_second_one(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(OTHER, messages=[OTHER])
+    session(capsys, proj, tmp_path, "s1")
+    mem = says(capsys, proj, tmp_path, "s2", written(proj, f"def add(a, b):\n    return a + b  # {OTHER}\n"))
+    assert label_of(mem, OTHER) == ECHO
+    assert view(mem, "s2").render() == f'{views.CHECK_STATUS_HEADER}\n- "{OTHER}"'  # reported still: the check failed and printed it
+    # What the agent wrote stays in the project, so a later session's print is no better, however many there are.
+    for sid in ("s3", "s4", "s5"):
+        mem, _, _ = session(capsys, proj, tmp_path, sid)
+        assert label_of(mem, OTHER) == ECHO
+    (rid,) = mem.world().records
+    commands.run(mem, f"rkm confirm {rid}", "cli")
+    assert view(mem, "s5").render() == f'{views.CHECK_HEADER}\n- "{OTHER}"'
+
+
+def test_the_users_confirm_puts_a_message_in_force_whose_every_print_was_the_agents(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    """As when the user asked the agent to write the check itself."""
+    check(OTHER, messages=[OTHER])
+    says(capsys, proj, tmp_path, "s1", written(proj, f"echo '{OTHER}'; exit 1\n", "check.sh"))
+    mem, _, _ = session(capsys, proj, tmp_path, "s2")
+    assert label_of(mem, OTHER) == ("L0D", ECHO[1]) and views.CHECK_STATUS_HEADER in view(mem, "s2").render()
+    (rid,) = mem.world().records
+    assert "asked to meet it" in str(commands.run(mem, f"rkm confirm {rid}", "cli"))
+    assert view(mem, "s2").render() == f'{views.CHECK_HEADER}\n- "{OTHER}"'
+
+
+@pytest.mark.parametrize("text", [
+    'raise ValueError("the warehouse sends quantities as strings such as \\"12\\"")\n',
+    "raise ValueError('the warehouse sends quantities as '\n                 'strings such as \"12\"')\n",
+    'x = """the warehouse\n    sends quantities as strings such as "12\""""\n',
+])
+def test_words_typed_as_a_string_of_code_are_the_same_words(memory, proj, tmp_path, check, capsys, text):  # noqa: F811
+    check(MESSAGE)
+    session(capsys, proj, tmp_path, "s1")
+    assert label_of(says(capsys, proj, tmp_path, "s2", written(proj, text)), MESSAGE) == ECHO
+
+
+@pytest.mark.parametrize("tool, given", [("Grep", {"pattern": OTHER}), ("TodoWrite", {"todos": [{"content": OTHER}]}), ("Task", {"prompt": OTHER})])
+def test_what_goes_into_no_file_is_no_writing(memory, proj, tmp_path, check, capsys, tool, given):  # noqa: F811
+    check(OTHER, messages=[OTHER])
+    session(capsys, proj, tmp_path, "s1")
+    assert label_of(says(capsys, proj, tmp_path, "s2", (tool, given, lambda: None)), OTHER)[0] == "L2"
+
+
+@pytest.mark.parametrize("sign, rung", [("+", "L1"), (" ", "L2")])
+def test_a_codex_patch_is_writing_in_the_lines_it_adds(memory, proj, tmp_path, check, capsys, sign, rung):  # noqa: F811
+    check(OTHER, messages=[OTHER])
+    session(capsys, proj, tmp_path, "s1")
+    patch = f"*** Begin Patch\n*** Update File: calc.py\n@@\n{sign}# {OTHER}\n+x = 2\n*** End Patch\n"
+    s = base("s2", proj, tmp_path)
+    fire(capsys, "SessionStart", {**s, "source": "startup"})
+    call = {**s, "turn_id": "t1", "tool_name": "apply_patch", "tool_use_id": "c1", "tool_input": {"command": patch}}
+    fire_codex(capsys, "PreToolUse", call)
+    (proj / "calc.py").write_text(f"# {OTHER}\nx = 2\n")
+    fire_codex(capsys, "PostToolUse", {**call, "tool_response": "ok"})
+    fire(capsys, "SessionEnd", {**s, "reason": "other"})
+    assert label_of(Memory.open(), OTHER)[0] == rung
+
+
+@pytest.mark.parametrize("call", ["edit", "shell"])
+def test_an_edit_or_a_command_is_writing_too(memory, proj, tmp_path, check, capsys, call):  # noqa: F811
+    check(OTHER, messages=[OTHER])
+    session(capsys, proj, tmp_path, "s1")
+    path = proj / "calc.py"
+    path.write_text("x = 1\n")
+    new = f"x = 2  # {OTHER}\n"
+    use = ("Edit", {"file_path": str(path), "old_string": "x = 1\n", "new_string": new}, lambda: path.write_text(new)) if call == "edit" else (
+        "Bash", {"command": f"cat > calc.py <<'X'\n{new}X"}, lambda: path.write_text(new))
+    assert label_of(says(capsys, proj, tmp_path, "s2", use), OTHER) == ECHO
+
+
+def test_what_the_agent_did_not_write_keeps_its_second_print(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    """A part of the words, the words after the check has run, the user's own file changed by a tool, and what the agent only read or said."""
+    (proj / "check.sh").write_text(f"echo '{OTHER}'; exit 1\n")
+    check(OTHER, messages=[OTHER])
+    session(capsys, proj, tmp_path, "s1")
+    formatted = ("Bash", {"command": "shfmt -w check.sh"}, lambda: (proj / "check.sh").write_text(f"echo '{OTHER}'\nexit 1\n"))
+    mem = says(capsys, proj, tmp_path, "s2", written(proj, "# the ops CLI offers registered functions\n"), formatted)
+    assert label_of(mem, OTHER) == ("L2", "the user's check printed its words in two sessions")
+    mem = says(capsys, proj, tmp_path, "s3", written(proj, f"# {OTHER}\n"))
+    assert label_of(mem, OTHER)[0] == "L2" and views.CHECK_HEADER in view(mem, "s3").render()
+
+
+def test_in_another_project_the_agents_words_do_not_count(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(OTHER, messages=[OTHER])
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    says(capsys, elsewhere, tmp_path, "s0", written(elsewhere, f"# {OTHER}\n"))
+    for sid in ("s1", "s2"):
+        mem, _, _ = session(capsys, proj, tmp_path, sid)
+    state = mem.world().sessions["s2"].state
+    assert views.CHECK_HEADER in packet(mem, state)
+
+
+def test_a_pinned_tests_sentence_is_the_runners_whatever_the_agent_wrote(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(messages=[], command=False)
+    pin(proj, capsys)
+    session(capsys, proj, tmp_path, "s1")
+    mem = says(capsys, proj, tmp_path, "s2", written(proj, f"{BAD}# {SAID}\n# {BOOLS}\n"))
+    assert label_of(mem, SAID)[0] == "L2"

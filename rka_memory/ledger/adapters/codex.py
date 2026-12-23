@@ -62,8 +62,10 @@ def normalize(event: str, payload: Mapping[str, Any]) -> list[tuple[str, dict[st
     tool_input = out.get("tool_input") if isinstance(out.get("tool_input"), Mapping) else {}
     if out.get("tool_name") == "apply_patch":
         use_id = str(out.get("tool_use_id") or "")
+        # What the agent wrote, kept with the call as the text of any edit is.
+        added = "\n".join(line[1:] for line in _command(tool_input).splitlines() if line.startswith("+"))
         return [
-            (event, {**out, "tool_name": "Edit", "tool_use_id": f"{use_id}:{i}", "tool_input": {"file_path": path}})
+            (event, {**out, "tool_name": "Edit", "tool_use_id": f"{use_id}:{i}", "tool_input": {"file_path": path, "added": added}})
             for i, path in enumerate(patch_paths(_command(tool_input), out.get("cwd")))
         ]
     if out.get("tool_name") in SHELL_TOOLS:

@@ -1,4 +1,6 @@
-"""Whether words a user typed had reached them from the agent (DESIGN_V3 3.2).
+"""Whether words a user typed had reached them from the agent (DESIGN_V3 3.2),
+and whether words the user's check printed had been written by the agent
+(`wrote`, docs/DESIGN_V4.md D10).
 
 To say that words are not taint, everything the agent put in front of the
 user before them has to be read: its calls, outputs, replies and files, in
@@ -15,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -150,10 +153,38 @@ def taint(world: World, quote: str, before: Event, blobs: Path | None = None) ->
     or every later quote at all when its project is unknown, which the hooks
     never leave it (a session's project falls back to its directory). The
     user's typed confirm still validates there."""
-    words = collapse(quote).lower()
+    return _answer(world, quote, before, blobs, "")
+
+
+def wrote(world: World, quote: str, before: Event, blobs: Path | None = None) -> bool:
+    """The agent had typed these words into a file, an edit or a command,
+    before `before` and in the same project. A check that runs the agent's code
+    can print them back. What it only said does not count, since no check
+    prints a reply, and neither does what a tool gave it or what it searched
+    for. A call that was not kept, or cannot be read, is passed over: unlike
+    `taint`, this asks what the agent is known to have written."""
+    return _answer(world, quote, before, blobs, WROTE)
+
+
+# Before the words, in the name of an answer about `wrote`.
+WROTE = "\x1d"
+# Tools whose input goes into no file of the project.
+NOT_WRITING = frozenset({
+    "read", "glob", "grep", "ls", "notebookread", "webfetch", "websearch", "todowrite", "decide", "task", "agent", "askuserquestion", "exitplanmode", "skill",
+})
+_BREAKS, _LITERAL = re.compile(r"\\[nrt]"), str.maketrans("", "", "\"'`\\+")
+
+
+def _plain(text: str, about: str) -> str:
+    """As words are compared. What the agent typed may be a string of its code: escaped, or in several pieces side by side."""
+    return collapse(_BREAKS.sub(" ", text).translate(_LITERAL) if about else text).lower()
+
+
+def _answer(world: World, quote: str, before: Event, blobs: Path | None, about: str) -> bool:
+    words = _plain(quote, about)
     if not words:
         return False
-    held, key = answers(world, blobs), (words, before.id)
+    held, key = answers(world, blobs), (about + words, before.id)
     if key not in held.found:
         if held.recalled is None:
             held.recalled, held.unplaced = held.recall.load(world) if held.recall is not None else {}, unplaced(world)
@@ -163,24 +194,26 @@ def taint(world: World, quote: str, before: Event, blobs: Path | None = None) ->
         else:
             if held.recall is not None:
                 held.recall.look(world)
-            asked = {key: before} | {k: ev for k, ev in _quoted(world) if k not in held.found and key_of(*k) not in held.recalled}
-            held.found |= _search(world, asked, blobs, held.unread)
+            alike = ((k, ev) for k, ev in _quoted(world, about) if (about + k[0], k[1]) not in held.found and key_of(about + k[0], k[1]) not in held.recalled)
+            asked = {(words, before.id): before} | dict(alike)
+            found = _search(world, asked, blobs, held.unread, about)
+            held.found |= {(about + w, at): answer for (w, at), answer in found.items()}
             held.unplaced, held.searched = unplaced(world), True
     return held.found[key]
 
 
-def _quoted(world: World) -> Iterable[tuple[tuple[str, str], Event]]:
-    """Every quote of the user's words that a link of the log makes: what the
-    labels are about to ask."""
+def _quoted(world: World, about: str) -> Iterable[tuple[tuple[str, str], Event]]:
+    """Every quote of the user's words, or of what the user's check printed,
+    that a link of the log makes: what the labels are about to ask."""
     for rec in world.records.values():
         for link in rec.links:
             made_by = world.events.get(link.via)
             said = made_by.payload.get("statement") if made_by is not None else None
             quote = said.get("quote") if isinstance(said, dict) else None
-            if not isinstance(quote, str) or not (words := collapse(quote).lower()):
+            if not isinstance(quote, str) or not (words := _plain(quote, about)):
                 continue
             ev = world.events.get(link.event_id)
-            if ev is not None and testimony(ev):
+            if ev is not None and (integrity(ev) is Integrity.CHECK if about else testimony(ev)):
                 yield (words, ev.id), ev
 
 
@@ -192,19 +225,23 @@ def _inner_word(words: str) -> str | None:
 
 
 def _search(
-    world: World, asked: dict[tuple[str, str], Event], blobs: Path | None, unread: list[str]
+    world: World, asked: dict[tuple[str, str], Event], blobs: Path | None, unread: list[str], about: str
 ) -> dict[tuple[str, str], bool]:
-    """Taint for each quote, in one pass over what the agent did: a text is
-    read once, and held only against the quotes that share a word with it."""
+    """Taint for each quote, or whether the agent wrote it, in one pass over
+    what the agent did: a text is read once, and held only against the quotes
+    that share a word with it. Content nobody can know is taint, and is not
+    known to have been written."""
     shown = []  # (position, project, event) of what may hold the agent's words
     unknown: dict[str | None, int] = {}  # project -> the first event whose content nobody can know
     marked = []  # (position, project, marks)
     for ev in world.events.values():
         if ev.kind not in AGENT_CONTENT or integrity(ev) is not Integrity.AGENT:
             continue
+        if about and (ev.kind is not Kind.TOOL_CALL or str(ev.payload.get("tool")).lower() in NOT_WRITING):
+            continue
         at, project = world.position[ev.id], _project(world, ev)
         marks = _marks(ev, blobs, unread)
-        if ev.payload.get("unstored") or (marks is None and MARKS[0] in ev.payload):
+        if not about and (ev.payload.get("unstored") or (marks is None and MARKS[0] in ev.payload)):
             unknown.setdefault(project, at)
         if marks is not None:
             marked.append((at, project, marks))
@@ -241,7 +278,7 @@ def _search(
     for at, project, ev in shown:
         if at >= (everywhere if project is None else max(until.get(project, -1), anywhere)):
             continue
-        parts = _text(ev, blobs, unread).lower().split()
+        parts = _plain(_text(ev, blobs, unread), about).split(" ")
         close = [words for word in telling.intersection(parts) for words in by_word[word]]
         if close or short:
             text = " ".join(parts)

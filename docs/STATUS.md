@@ -10,7 +10,7 @@ A memory layer for coding agents in which a record reaches the agent only when e
 |---|---|---|
 | v2, threshold validation | [DESIGN_V2.md](DESIGN_V2.md) | Built, and kept for comparison. Tests of it carry the marker `threshold`; the suite runs under v3. |
 | v3, attested validation: the user's typed words (U), the output of the user's check (X), never what the agent's actions shape (A) | [DESIGN_V3.md](DESIGN_V3.md) | Built, and run live from E2 on. |
-| v4 | [DESIGN_V4.md](DESIGN_V4.md) | Decided 2026-12-04 and 05. Built: records the runner proposes for the user's confirm (D1), the status report for the first retry (D7), and a section of its own for what a check of the user's printed in words they declared, with a report after the first failure (D9). Off by default since 2026-12-22: randomized trials (D8), so only the user's typed act and the user's check validate. Removed: the gloss and the `half` centre (D4). Withdrawn: working rules and the replay trial (Section 5). Kept by the PI's decision: the threshold mode. |
+| v4 | [DESIGN_V4.md](DESIGN_V4.md) | Decided 2026-12-04 and 05. Built: records the runner proposes for the user's confirm (D1), the status report for the first retry (D7), and a section of its own for what a check of the user's printed in words they declared, with a report after the first failure (D9). What the agent wrote itself is no print of the user's check (D10). Off by default since 2026-12-22: randomized trials (D8), so only the user's typed act and the user's check validate. Removed: the gloss and the `half` centre (D4). Withdrawn: working rules and the replay trial (Section 5). Kept by the PI's decision: the threshold mode. |
 
 Work happens on `release/0.1`, and `main` follows it. The package version is 0.2.0.
 
@@ -66,7 +66,7 @@ E0b, E0d and E1 came before the documents began. Their scripts are `scripts/e0b_
 
 ## Running things
 
-- Tests: `uv sync`, then `uv run pytest -q`. 1657 tests. Nineteen of them need the Agent SDK of the experiments (`uv sync --group e4`) and are skipped without it. One of them calls `uv run` itself and fails where uv cannot write its cache.
+- Tests: `uv sync`, then `uv run pytest -q`. 1672 tests. Nineteen of them need the Agent SDK of the experiments (`uv sync --group e4`) and are skipped without it. One of them calls `uv run` itself and fails where uv cannot write its cache.
 - Experiments E4 to E15 and part A of E17, E18 and E19 run the Claude Agent SDK under the user's Claude login, with `--work` pointing outside the repository. `scripts/e6_bench.py` exports the plugin from git HEAD, so commit before a run. E16 and part B of E17 and of E18 run OpenAI models on a ChatGPT plan through `scripts/openai_plan.py`. Part B of E19 is ready and waits for the PI's yes.
 - E6 to E9 need `workload-runs/e6/clbench` (the benchmark's data) and `workload-runs/e6/repos` (clones of the two repositories). The benchmark asks that its data stay out of training corpora, so nothing under `workload-runs/` is committed and no task text is quoted in documents.
 - The research record is the RKA project `memo-rka-agent`. Nothing from this repository may write to any other RKA project.
