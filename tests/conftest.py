@@ -9,6 +9,17 @@ sys.path.insert(0, str(Path(__file__).parent))
 import ledger_builder
 
 
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    """The experiments' harness needs the Agent SDK, which the package does not: its tests are skipped where it is missing."""
+    try:
+        return (yield)
+    except ModuleNotFoundError as exc:
+        if exc.name != "claude_agent_sdk":
+            raise
+        pytest.skip("needs the Agent SDK: uv sync --group e4")
+
+
 @pytest.fixture(autouse=True)
 def typed_prompts(monkeypatch):
     """Hook tests stand in for a person at the terminal CLI; a test of an

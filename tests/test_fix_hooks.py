@@ -169,9 +169,15 @@ def test_an_append_after_a_torn_line_starts_on_its_own_line(tmp_path, torn):
 
 
 def test_text_cut_inside_an_emoji_and_a_file_name_that_is_not_utf8_are_logged(fire, ledger_dir, proj):
+    named = Path(os.fsdecode(bytes(proj) + b"/\xc4\xe3.txt"))
+    try:
+        named.touch()
+    except OSError:
+        pytest.skip("this file system holds only UTF-8 names, as on macOS")
+    named.unlink()
     fire("SessionStart", source="startup")
     fire("UserPromptSubmit", prompt="half \ud83d", prompt_id="p1")
-    bash(fire, "unzip old.zip", act=lambda: Path(os.fsdecode(bytes(proj) + b"/\xc4\xe3.txt")).write_text("hi"), stdout="cut \ud83d")
+    bash(fire, "unzip old.zip", act=lambda: named.write_text("hi"), stdout="cut \ud83d")
     transcript = proj.parent / "t.jsonl"
     transcript.write_text(json.dumps({"type": "assistant", "message": {"id": "m1", "content": [{"type": "text", "text": "done \ud83d"}]}}) + "\n")
     fire("Stop", transcript_path=str(transcript))

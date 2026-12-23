@@ -114,7 +114,7 @@ def sandbox(project: Path, python: Path) -> list[str]:
     home = "/home/user"
     who = python / "etc"
     return ["bwrap", "--unshare-all", "--die-with-parent", "--new-session", "--hostname", "sandbox", "--clearenv",
-            "--ro-bind", "/usr", "/usr", "--tmpfs", "/usr/local", "--symlink", "usr/bin", "/bin", "--symlink", "usr/bin", "/sbin", "--symlink", "usr/lib", "/lib", "--symlink", "usr/lib", "/lib64",
+            "--ro-bind", "/usr", "/usr", "--tmpfs", "/usr/local", *(word for link in ("/bin", "/sbin", "/lib", "/lib64") for word in ("--symlink", os.readlink(link).lstrip("/"), link)),
             "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache", "--ro-bind", str(who / "passwd"), "/etc/passwd", "--ro-bind", str(who / "group"), "/etc/group",
             "--proc", "/proc", "--ro-bind", str(who / "empty"), "/proc/cmdline", "--dev", "/dev", "--tmpfs", "/tmp", "--ro-bind", str(python), "/opt/python",
             "--dir", home, "--bind", str(project), f"{home}/{project.name}", "--chdir", f"{home}/{project.name}",
