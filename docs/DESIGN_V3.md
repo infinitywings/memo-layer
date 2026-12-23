@@ -57,7 +57,8 @@ and replay.
    trial on a user-owned outcome, and promoted by a positive contrast or by
    the user.
 5. **Delivery carries the source.** Every delivered line ends with where its
-   content came from (E1's source clause).
+   content came from (E1's source clause). Since E14 and E19 what the user's
+   own tests and check reported has a header for it instead (DESIGN_V4 5b).
 
 ## 3. Rules
 

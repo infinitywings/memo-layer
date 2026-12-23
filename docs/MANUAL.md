@@ -67,7 +67,7 @@ A pin tells rka-memory which tests are yours:
 rka-memory tests pin tests/
 ```
 
-When a session ends, a background process copies the project, puts your pinned version of the tests back over whatever the agent left, and runs them with pytest. It is a pass only when pytest reports that every test it took from your files ran and none failed. A skip in a pinned file is not a failure. A skip raised by code you did not pin leaves the check without a result, because the agent's code could excuse itself that way: keep a helper that skips tests under `tests/` and pin again. `rka-memory tests status` says how the last check ended and why. A new session in the same project waits up to 10 seconds for a check that is still running, then starts without its result. The first failure gives the next session a report of which tests failed. The same failure in a second session becomes a validated record. From then on every session in the project starts with it, under a header of its own that says it is your test, that it will run on this change too, and that the change has to meet it.
+When a session ends, a background process copies the project, puts your pinned version of the tests back over whatever the agent left, and runs them with pytest. It is a pass only when pytest reports that every test it took from your files ran and none failed. A skip in a pinned file is not a failure. A skip raised by code you did not pin leaves the check without a result, because the agent's code could excuse itself that way: keep a helper that skips tests under `tests/` and pin again. `rka-memory tests status` says how the last check ended and why. A new session in the same project waits up to 10 seconds for a check that is still running, then starts without its result. The first failure gives the next session a report of which tests failed. The same failure in a second session becomes a validated record. From then on every session in the project starts with it, under a header of its own that says it is your test, that it will run on this change too, and that the change has to meet it. If you ask for the opposite in a session, the agent is told to follow you and to say which test the change will fail.
 
 **Set a Python interpreter and a sandbox before you pin.** The tests run code the agent wrote, so without both keys the check does not run and each session logs it as `not configured`.
 
@@ -87,12 +87,14 @@ checks:
 
 **What the check does not prove.** Your tests run in the same process as the agent's code. Code that is written to deceive the runner can still pass, for example by replacing pytest's functions or by returning an object that equals everything.
 
-If your check is not pytest, set `checks.outcome.command` to a command of your own, written as a list. It runs in the same sandbox, so it needs both keys above too. Exit code 0 is a pass, whatever ran. List the sentences it may print in your name under `checks.outcome.messages`. Without this list nothing it prints becomes a lesson. A listed sentence reaches the agent once it was printed in two sessions; the report after a single failure is for pinned tests only.
+If your check is not pytest, set `checks.outcome.command` to a command of your own, written as a list. It runs in the same sandbox, so it needs both keys above too. Exit code 0 is a pass, whatever ran. Under `checks.outcome.messages` list the sentences that it prints only when it fails, each written as something a change must do. Without this list nothing it prints becomes a lesson. A listed sentence reaches the agent once it was printed in two sessions, or in one if you type `rkm confirm <id>`. It stands under a header that says it is your check and that the change has to meet it. If you ask for the opposite in a session, the agent is told to follow you and to say which line the change does not meet. A sentence that no longer holds stays in force, also when you state a newer rule that says something else, until you take it out of the list or type `rkm reject <id>`. One that you had confirmed stays as a note when you take it out, so reject it. The report after a single failure is for pinned tests only.
 
 ```yaml
 checks:
   outcome:
     command: [make, check]   # a plain string here is a mistake
+    messages:
+      - "every new function must be registered in OPERATIONS"
 ```
 
 ## Who typed the prompt

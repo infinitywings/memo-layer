@@ -332,13 +332,12 @@ def _outcome_check(
 
 def _check_words(printed: Event, cfg: Any) -> list[str]:
     """What the failing check said that the user declared (DESIGN_V3 3.3):
-    the first message of `checks.outcome.messages` it printed, as the user
-    wrote it, and the sentence of each pinned test the runner saw fail
+    each message of `checks.outcome.messages` it printed, as the user wrote
+    it, and the sentence of each pinned test the runner saw fail
     (docs/E5.md). The kernel checks each against the declaration again."""
     output = collapse(str(printed.payload.get("output") or ""))
-    first = next((collapse(m) for m in cfg.outcome.messages if collapse(m) in output), None)
     reported = [s for s in printed.payload.get("failed") or () if isinstance(s, str)]
-    return [*([first] if first else []), *reported]
+    return [*dict.fromkeys(m for m in map(collapse, cfg.outcome.messages) if m in output), *reported]
 
 
 def _check_record(memory: Memory, session_id: str, outcome: list[Event]) -> list[Event]:
@@ -355,9 +354,13 @@ def _check_record(memory: Memory, session_id: str, outcome: list[Event]) -> list
         return []
     known = memory.current().records
     new = []
-    for words in _check_words(printed, cfg):
+    said = _check_words(printed, cfg)
+    for words in said:
         rid = derived_id("r", "check", project, words)
         if rid not in known:
+            # A message that is only a part of another, or the words of a pinned test that failed, says nothing more.
+            if any(words != other and words in other for other in said):
+                continue
             spec = RecordSpec(rid, RecordKind.CONSTRAINT, words, Scope(project=FieldConstraint(frozenset({project}))))
             new.append(Event.new(Kind.RECORD_PROPOSED, Actor.RUNNER, session_id, spec.to_json()))
         link = {"record_id": rid, "event_id": printed.id, "polarity": "support", "reason": "the user's check printed it",

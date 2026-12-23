@@ -6,7 +6,9 @@ is the diagnostic one. Render adds fixed headings, never generated prose, and
 a record line is its id and its text: no rung, weight, date or scope, which
 change between sessions and would break the cached prefix.
 
-Layout, for reuse of the provider's prefix cache across sessions:
+Layout. What the user's own check reported comes first, in sections of its own
+(`SECTIONS`): it is no note, so it has no id and no source, and its header asks
+to meet it. Then, for reuse of the provider's prefix cache across sessions:
 
 1. the stable core: deliverable records in the order in which each began its
    current stretch at L2 (`Label.since`), oldest first, so a newly validated
@@ -22,7 +24,7 @@ neutral header, and ends each line with its source: where the events its
 counted support cites came from. The clause names a class of source, never a
 count, so it changes only when the class does. What a model wrote stands in
 quotation marks there, so a note cannot supply a source of its own. Under
-attested validation (DESIGN_V3) the gated arm renders the same way: its
+attested validation (DESIGN_V3) the gated arm renders the same way: its other
 validated records and the trial candidates its coins treat, one list, each
 with its source.
 
@@ -39,7 +41,7 @@ import re
 import unicodedata
 from dataclasses import dataclass, replace
 from datetime import date
-from functools import cached_property
+from functools import cache, cached_property
 from typing import Any
 
 import yaml
@@ -65,6 +67,7 @@ from rka_memory.domain import (
 from rka_memory import pins
 from rka_memory.kernel.evidence import affirmation, counted, pinned_sentences, statement
 from rka_memory.kernel.labels import DELIVERABLE, Labels, valid
+from rka_memory.kernel.trials import check_lacks
 from rka_memory.miner.dedup import in_users_words
 from rka_memory.skills.gate import skill_name
 from rka_memory.world import RecordState, Session, World
@@ -99,21 +102,38 @@ STATUS_HEADER = (
 # What the user's pinned tests reported, apart from the notes: a header that calls every line advice from an earlier
 # session made some models set these aside for want of the test file (docs/E14.md, docs/E16.md). The words hold whether
 # or not the workspace has a file of that name. They are an order, and an order carries a false line whoever is named
-# as its source (docs/E16.md), so only a sentence of the pin in force may stand here.
+# as its source (docs/E16.md), so only a sentence of the pin in force may stand here. The last sentence came with docs/E19.md:
+# without it Haiku, Sonnet and Opus met the test against the letter of the user's request in 22, 26 and 5 of 34 sessions, with it in none.
 PINNED_HEADER = (
     "## The user's own tests (rka-memory)\n"
     "The user keeps these tests as their own. The copy that runs is kept outside this workspace, so you may not find it here. "
     "They run on the change each session leaves, and they will run on yours: a change that fails them is not done. "
     "On changes made in earlier sessions these failed. "
-    "Where one bears on what you change, meet it, even where the request does not mention it:"
+    "Where one bears on what you change, meet it, even where the request does not mention it. "
+    "Where the request says the opposite of a line, follow the request, and tell the user which line the change does not meet."
 )
+# The same for a message that the user declared for a check of their own (`checks.outcome.messages`) and that the check
+# printed whole, in two sessions or in one that the user confirmed. The words were tested in docs/E19.md.
+CHECK_HEADER = (
+    "## The user's own check (rka-memory)\n"
+    "The user runs a check of their own on the change each session leaves, and it will run on yours: a change that fails it is not done. "
+    "You may not find the check in this workspace. On changes made in earlier sessions it failed and printed what is listed below. "
+    "Where a line bears on what you change, meet it, even where the request does not mention it. "
+    "Where the request says the opposite of a line, follow the request, and tell the user which line the change does not meet."
+)
+SECTIONS = {"tests": PINNED_HEADER, "check": CHECK_HEADER}
 MAX_STATUS = 12
 RECENT_SESSIONS = 3
 
 
 def flatten(text: str) -> str:
     """One line, capped: record text cannot open its own sections."""
-    line = " ".join(text.split()).lstrip("#>-* ")
+    return capped(" ".join(text.split()).lstrip("#>-* "))
+
+
+def capped(text: str) -> str:
+    """One line, capped, with whatever marks it begins with: for text that stands inside quotation marks."""
+    line = " ".join(text.split())
     return line if len(line) <= MAX_CONTENT_CHARS else line[: MAX_CONTENT_CHARS - 1] + "…"
 
 
@@ -226,6 +246,45 @@ def pinned_test(rec: RecordState, world: World, cfg: Config, *projects: str | No
     return any(collapse(rec.spec.content) in pinned_sentences(world, world.pins[p]) for p in projects if p in world.pins)
 
 
+def from_check(rec: RecordState, world: World) -> bool:
+    """The runner proposed the record from what the user's own check printed (`ledger.hooks._check_record`)."""
+    return rec.proposed.actor is Actor.RUNNER and any(integrity(world.events[link.event_id]) is Integrity.CHECK for link in rec.links)
+
+
+def declared(rec: RecordState, world: World, cfg: Config, project: str | None) -> bool:
+    """The record is a message the user declared for their check, and nothing
+    more: the runner took it, whole, from what the check printed in `project`,
+    and the check can still run there, since the header says that it will. A
+    message that is also a pinned test's sentence is that test's. A decision
+    is shown with a reason that its writer chose, and no model proposes one of
+    these."""
+    if rec.spec.kind is RecordKind.DECISION or not from_check(rec, world) or not rec.scope.project.covers(project):
+        return False
+    pin = world.pins.get(project or "")
+    if not (cfg.outcome.command or (pin and pin.payload.get("tests"))) or check_lacks(cfg):
+        return False
+    if pinned_test(rec, world, cfg, project) or not check_printed(rec, world, cfg):
+        return False
+    return any(collapse(m) == collapse(rec.spec.content) for m in cfg.outcome.messages)
+
+
+def on_its_own(rec: RecordState, world: World, cfg: Config, *projects: str | None) -> tuple[str, str] | None:
+    """The section that a line of the user's own check stands in, `tests` or
+    `check`, and its text there. None for a note. Without `projects`, in any
+    project the record names."""
+    for project in projects or sorted(rec.scope.project.include or ()):
+        if pinned_test(rec, world, cfg, project):
+            return "tests", pins.reported(collapse(rec.spec.content))
+        if declared(rec, world, cfg, project):
+            return "check", f'"{capped(rec.spec.content)}"'
+    return None
+
+
+def says(test: str, message: str) -> bool:
+    """A pinned test's sentence reports exactly these words."""
+    return collapse(test).endswith(f') failed: "{collapse(message)}"')
+
+
 def text_of(rec: RecordState, world: World, cfg: Config, sourced: bool = False) -> str:
     """A record's text as a view shows it: the user's words as their quote, a
     decision as its choice, the options it set aside and its reason, and what
@@ -290,17 +349,35 @@ class Line:
     targets: tuple[str, ...] = ()
     # The text is the user's own words (`stated`), which no text can claim for itself.
     stated: bool = False
-    # What a test the user pinned reported: shown under its own header and without an id, as a fact and not a note.
-    pinned: bool = False
+    # `tests` for what a test the user pinned reported, `check` for what their own check printed in words they declared for it.
+    # Such a line stands before the notes, under a header of its own and without an id, as a fact and not a note.
+    section: str = ""
+    # Records that say the same words and are shown by this line: a declared message that is also a pinned test's own.
+    also: tuple[str, ...] = ()
+    # The lines of such a section that this one qualifies: it stands right below each. `targets` holds the others.
+    under: tuple[str, ...] = ()
+    # What it qualifies there without the user having confirmed it: named by its words, since no id is shown for it.
+    words: tuple[str, ...] = ()
+
+    @property
+    def is_note(self) -> bool:
+        return not self.section and (not self.under or bool(self.targets))
 
     def render(self) -> str:
-        if self.pinned:
+        if self.section:
             return f"- {self.text}"
-        on = f"(on {', '.join(flatten(t) for t in self.targets)}) " if self.targets else ""
-        return f"- [{flatten(self.record_id)}] {on}{self.text}"
+        on = ", ".join([*map(flatten, self.targets), *self.words])
+        return f"- [{flatten(self.record_id)}] {f'(on {on}) ' if on else ''}{self.text}"
+
+    def below(self) -> str:
+        return f"  - [{flatten(self.record_id)}] {self.text}"
+
+    def tokens(self) -> int:
+        return (estimate_tokens(self.render()) if self.section or self.is_note else 0) + len(self.under) * estimate_tokens(self.below())
 
     def to_json(self) -> dict[str, Any]:
-        return {"record_id": self.record_id, "text": self.text, "targets": list(self.targets)}
+        out = {"record_id": self.record_id, "text": self.text, "targets": [*self.targets, *self.under]}
+        return out | ({"section": self.section} if self.section else {}) | ({"also": list(self.also)} if self.also else {})
 
 
 @dataclass(frozen=True)
@@ -323,6 +400,8 @@ class View:
     # What the packet changes about the ones the session got before (`since_shown`).
     in_order: tuple[str, ...] = ()
     fallen: tuple[str, ...] = ()
+    # The same for lines that were shown without an id: their words.
+    fallen_words: tuple[str, ...] = ()
 
     @property
     def lines(self) -> tuple[Line, ...]:
@@ -330,7 +409,7 @@ class View:
 
     @property
     def record_ids(self) -> tuple[str, ...]:
-        return tuple(line.record_id for line in self.lines)
+        return tuple(rid for line in self.lines for rid in (line.record_id, *line.also))
 
     def render(self) -> str:
         return self._text
@@ -339,7 +418,7 @@ class View:
     def _text(self) -> str:
         if self.notes:
             return self.notes
-        return "\n\n".join(block for block in (self._status, self._pinned, self._records, self._changes) if block)
+        return "\n\n".join(block for block in (self._status, *map(self._section, SECTIONS), self._records, self._changes) if block)
 
     @property
     def _status(self) -> str:
@@ -349,24 +428,29 @@ class View:
         more = [f"({len(self.status) - len(shown)} more failed.)"] if len(self.status) > len(shown) else []
         return "\n".join([STATUS_HEADER, *(f"- {said}" for said in shown), *more])
 
-    @property
-    def _pinned(self) -> str:
-        reported = [line.render() for line in self.lines if line.pinned]
-        return "\n".join([PINNED_HEADER, *reported]) if reported else ""
+    def _section(self, name: str) -> str:
+        out = []
+        for line in self.lines:
+            if line.section == name:
+                out += [line.render(), *(q.below() for q in self.amendments if line.record_id in q.under)]
+        return "\n".join([SECTIONS[name], *out]) if out else ""
 
     @property
     def _changes(self) -> str:
         order = [SAID_IN_ORDER.format(", ".join(map(flatten, self.in_order)))] if self.in_order else []
-        gone = [NO_LONGER.format(", ".join(map(flatten, self.fallen)), "it" if len(self.fallen) == 1 else "them")] if self.fallen else []
+        names = [*map(flatten, self.fallen), *self.fallen_words]
+        gone = [NO_LONGER.format(", ".join(names), "it" if len(names) == 1 else "them")] if names else []
         return "\n".join(order + gone)
 
     @property
     def _records(self) -> str:
-        if not self.lines or (all(line.pinned for line in self.lines) and not self.omitted):
+        notes = [line for line in self.lines if line.is_note]
+        if not notes and not (self.omitted and self.lines):
             return ""
         if self.sourced:
-            parts = [SOURCED_HEADER, *(line.render() for line in self.core if not line.pinned)]
-            rest = [line.render() for line in self.lines[len(self.core) :] if not line.pinned]
+            core = [line for line in self.core if not line.section]
+            parts = [SOURCED_HEADER, *(line.render() for line in core)]
+            rest = [line.render() for line in notes[len(core) :]]
             # Only validated rules are ranked: what is on trial is listed below, whenever the user said it.
             if sum(line.stated for line in self.core) > 1 and not self.in_order:
                 parts += ["", NEWER_RULE, *([""] if rest else [])]
@@ -479,17 +563,27 @@ def since_shown(view: View, world: World, labels: Labels, cfg: Config, state: St
     def was_in_force(rec: RecordState) -> bool:
         return next((m.to_rung for m in reversed(rec.history) if world.before(m.event_id, shown[rec.id])), None) in DELIVERABLE
 
+    def unnamed(rec: RecordState) -> str:
+        """Its words, if a view with sections showed it without an id."""
+        own = on_its_own(rec, world, cfg, state.project)
+        return "" if not view.sourced or not (own or from_check(rec, world)) else own[1] if own else f'"{capped(rec.spec.content)}"'
+
     fallen, standing = [], []
     for rec in (world.records[rid] for rid in shown):
         lab = labels.by_id[rec.id]
         if lab.valid and rec.id not in hidden:
             standing.append(rec)
         elif lab.withdrawn or rec.id in hidden or was_in_force(rec):
-            fallen.append(rec.id)
+            fallen.append(rec)
     here = [world.records[line.record_id] for line in view.core if line.stated]
     before = [r for r in standing if r.id not in view.record_ids and stated(r, world, cfg)]
     rules = sorted([*before, *here], key=lambda r: last_said(r, world, cfg)) if view.sourced and before and here else []
-    return replace(view, in_order=tuple(r.id for r in rules), fallen=tuple(fallen))
+    return replace(
+        view,
+        in_order=tuple(r.id for r in rules),
+        fallen=tuple(r.id for r in fallen if not unnamed(r)),
+        fallen_words=tuple(unnamed(r) for r in fallen if unnamed(r)),
+    )
 
 
 def unsettled(world: World, labels: Labels, cfg: Config) -> list[str]:
@@ -510,8 +604,8 @@ def unsettled(world: World, labels: Labels, cfg: Config) -> list[str]:
     return out
 
 
-def _groups(records: list[RecordState]) -> list[list[RecordState]]:
-    """Connected components of dependencies and refines among `records`."""
+def _groups(records: list[RecordState], links: list[tuple[str, str]]) -> list[list[RecordState]]:
+    """Connected components of dependencies, refines and `links` among `records`."""
     by_id = {r.id: r for r in records}
     parent = {rid: rid for rid in by_id}
 
@@ -525,6 +619,9 @@ def _groups(records: list[RecordState]) -> list[list[RecordState]]:
         for d in (*r.spec.dependencies, *r.spec.refines):
             if d in by_id:
                 parent[find(r.id)] = find(d)
+    for a, b in links:
+        if a in by_id and b in by_id:
+            parent[find(a)] = find(b)
     groups: dict[str, list[RecordState]] = {}
     for r in records:
         groups.setdefault(find(r.id), []).append(r)
@@ -570,14 +667,31 @@ def packet(
             and not r.spec.awaits_user
         ]
 
-    def reported(r: RecordState) -> bool:
-        return with_sources and pinned_test(r, world, cfg, state.project)
+    in_force = {r.id for r in selected}
 
-    def line(r: RecordState) -> Line:
-        if reported(r):
-            return Line(r.id, pins.reported(collapse(r.spec.content)), amendments.get(r.id, ()), pinned=True)
+    def apart(r: RecordState) -> tuple[str, str] | None:
+        found = on_its_own(r, world, cfg, state.project) if with_sources else None
+        # What the check printed once is no order yet, wherever an arm or a trial shows it.
+        return found if found is None or found[0] == "tests" or r.id in in_force else None
+
+    # A declared message that is a pinned test's own words is shown by that test's line, and what qualifies the message then qualifies that line.
+    tests = {r.id: r.spec.content for r in selected if (apart(r) or ("",))[0] == "tests"}
+    shown_by = {r.id: t for r in selected if (apart(r) or ("",))[0] == "check" for t in [next((t for t, said in tests.items() if says(said, r.spec.content)), None)] if t}
+    selected = [r for r in selected if r.id not in shown_by]
+    core_ids -= shown_by.keys()
+    amendments = {rid: tuple(dict.fromkeys(shown_by.get(t, t) for t in targets)) for rid, targets in amendments.items()}
+
+    @cache
+    def line(rid: str) -> Line:
+        r, targets = world.records[rid], amendments.get(rid, ())
+        if own := apart(r):
+            return Line(rid, own[1], targets, section=own[0], also=tuple(m for m, t in shown_by.items() if t == rid))
         text = sourced(r, world, labels, cfg) if with_sources else text_of(r, world, cfg)
-        return Line(r.id, text, amendments.get(r.id, ()), stated(r, world, cfg))
+        lines = {t: found[1] for t in targets if (found := apart(world.records[t]))}
+        noted = tuple(t for t in targets if t not in lines)
+        if labels.by_id[rid].affirmed:
+            return Line(rid, text, noted, stated(r, world, cfg), under=tuple(lines))
+        return Line(rid, text, noted, stated(r, world, cfg), words=tuple(lines.values()))
 
     def since(r: RecordState) -> tuple[int, int, int]:
         lab, proposed = labels.by_id[r.id], world.position[r.proposed.id]
@@ -585,7 +699,7 @@ def packet(
         at = last_said(r, world, cfg) if stated(r, world, cfg) else (lab.since if lab.since is not None else proposed, 0)
         return (*at, proposed)
 
-    groups = _groups(selected)
+    groups = _groups(selected, [(rid, t) for rid, targets in amendments.items() for t in targets])
     groups.sort(
         key=lambda g: (
             not any(labels.by_id[r.id].affirmed for r in g),
@@ -597,37 +711,41 @@ def packet(
     kept: set[str] = set()
     omitted: list[str] = []
     used = estimate_tokens(SOURCED_HEADER if with_sources else HEADER) + estimate_tokens(replace(empty, status=report).render())
-    if any(reported(r) for r in selected):
-        used += estimate_tokens(PINNED_HEADER)
+    opened: set[str] = set()
+
+    def cost(lines: list[Line]) -> int:
+        """With the header of each section that these lines are the first of."""
+        return sum(ln.tokens() for ln in lines) + sum(estimate_tokens(SECTIONS[name]) for name in {ln.section for ln in lines if ln.section} - opened)
+
     for group in groups:
-        cost = sum(estimate_tokens(line(r).render()) for r in group)
-        if used + cost > budget:
-            omitted += [r.id for r in sorted(group, key=since)]
+        lines = [line(r.id) for r in group]
+        if used + cost(lines) > budget:
+            omitted += [rid for r in sorted(group, key=since) for rid in (r.id, *line(r.id).also)]
             continue
+        used += cost(lines)
         kept.update(r.id for r in group)
-        used += cost
+        opened |= {ln.section for ln in lines}
     in_order = sorted((r for r in selected if r.id in kept), key=since)
-    # A test that failed twice stands under `PINNED_HEADER`, which asks to meet it. The report calls its lines no rule, so it leaves that test out.
-    asked = {collapse(r.spec.content) for r in in_order if reported(r)}
-    report = tuple(said for said in report if collapse(said) not in asked)
+    # What stands under a header that asks to meet it is not reported as well: the report calls its lines no rule.
+    asked = {collapse(r.spec.content) for r in in_order if line(r.id).section}
+    report = tuple(said for said in report if collapse(said) not in asked and not any(says(said, words) for words in asked))
     trial = []
     for rid in treated:
         if rid in hidden or rid not in world.records:
             continue
-        line_ = line(world.records[rid])
-        cost = estimate_tokens(line_.render())
-        if used + cost > budget:
+        if used + cost([line(rid)]) > budget:
             omitted.append(rid)
             continue
-        trial.append(line_)
-        used += cost
+        used += cost([line(rid)])
+        trial.append(line(rid))
+        opened.add(line(rid).section)
     return View(
         arm,
         channel,
         sourced=with_sources,
-        core=tuple(line(r) for r in in_order if r.id in core_ids),
-        amendments=tuple(line(r) for r in in_order if r.id in amendments),
-        tail=tuple(line(r) for r in unvalidated if r.id in kept),
+        core=tuple(line(r.id) for r in in_order if r.id in core_ids),
+        amendments=tuple(line(r.id) for r in in_order if r.id in amendments),
+        tail=tuple(line(r.id) for r in unvalidated if r.id in kept),
         trial=tuple(trial),
         omitted=tuple(omitted),
         ledger_revision=world.revision,

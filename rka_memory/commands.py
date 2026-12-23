@@ -103,6 +103,9 @@ def vouched(memory: Memory, record_id: str, now: datetime | None = None) -> str:
     if rec.spec.refines and not any(t in world.records and labels.by_id[t].deliverable for t in rec.spec.refines):
         return ". Agents read it once a record that it qualifies is in force"
     where = " where no newer version of it applies" if newer else ""
+    if own := views.on_its_own(rec, world, cfg):
+        whose = "tests" if own[0] == "tests" else "check"
+        return f". Agents will read it{where} as what your own {whose} reported, and are asked to meet it: {printable(own[1])}"
     said = f". Agents will read{where}: {printable(views.sourced(rec, world, labels, cfg))}"
     if rec.spec.steps:
         said += " Steps: " + ", ".join(f"{printable(views.code(s.tool))} `{printable(views.code(s.match))}`" for s in rec.spec.steps) + "."

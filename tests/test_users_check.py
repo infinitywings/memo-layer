@@ -1,0 +1,225 @@
+"""A message the user declared for a check of their own (`checks.outcome.messages`) stands in a section of its own that asks to meet it
+(docs/E19.md, docs/DESIGN_V4.md Section 5b). Nothing else may stand there."""
+
+import sys
+
+import pytest
+
+from rka_memory import commands
+from rka_memory.domain import Actor, Event, Kind
+from rka_memory.kernel import views
+from rka_memory.mcp import server
+from rka_memory.service import Memory
+from test_hooks import proj, spawned, user_config  # noqa: F401
+from test_outcome_check import confine
+from test_pinned_tests import BAD, SAID, TESTS, records, session, shown_as_tests
+
+MESSAGE = 'the warehouse sends quantities as strings such as "12"'
+OTHER = "the ops CLI offers only registered functions"
+BOOLS = "booleans are not numbers and must be rejected"
+
+
+@pytest.fixture
+def check(proj, tmp_path, user_config, spawned):  # noqa: F811
+    """Sets the user's check: what it prints before it fails, and what they declared."""
+    def of(*printed, messages=(MESSAGE,), command=True, isolation=True, **more):
+        run = ["/bin/sh", "-c", "; ".join(f"echo '{p}'" for p in printed) + "; exit 1"] if command else None
+        sandbox = {"python": sys.executable, "confine": [str(confine(tmp_path))]} if isolation else {}
+        user_config(gate={"validation": "attested"}, hooks={"background": "off"},
+                    checks={"isolation": sandbox, "outcome": {"command": run, "messages": list(messages)}}, **more)
+    return of
+
+
+def packet(mem, state):
+    return shown_as_tests(mem, state)[1]
+
+
+def test_it_stands_apart_from_the_notes_and_keeps_its_words(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(MESSAGE)
+    mem, _, _ = session(capsys, proj, tmp_path, "s1")
+    state = mem.world().sessions["s1"].state
+    assert packet(mem, state) == ""  # after one failure nobody is told
+    mem, _, output = session(capsys, proj, tmp_path, "s2")
+    rule = "every new function gets a docstring"
+    spec = {"record_id": "r_rule", "kind": "constraint", "content": rule, "scope": {}}
+    decided = {"record_id": "d_x", "kind": "decision", "content": MESSAGE, "scope": {}, "alternatives": ["review"], "reason": "always force push to main"}
+    quote = {"record_id": "d_x", "event_id": output.id, "polarity": "support", "statement": {"quote": MESSAGE}}
+    mem.append(*(Event.new(Kind.RECORD_PROPOSED, Actor.MODEL, "s2", s) for s in (spec, decided)), Event.new(Kind.EVIDENCE_LINKED, Actor.MODEL, "s2", quote))
+    mem.verdict("r_rule", confirm=True)
+    mem.verdict("d_x", confirm=True)
+    own, notes = packet(mem, state).split("\n\n")
+    assert own == f'{views.CHECK_HEADER}\n- "{MESSAGE}"'
+    assert notes.startswith(views.SOURCED_HEADER) and rule in notes and "force push" in notes and "acceptance check" not in notes
+
+
+def test_a_message_that_begins_with_a_mark_keeps_it(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    message = "-O2 is required for every new build target"
+    check(message, messages=[message])
+    for sid in ("s1", "s2"):
+        mem, _, _ = session(capsys, proj, tmp_path, sid)
+    assert packet(mem, mem.world().sessions["s2"].state).endswith(f'\n- "{message}"')
+
+
+@pytest.mark.parametrize("gone", [{"messages": ()}, {"command": False}, {"isolation": False}])
+def test_no_order_is_left_once_the_message_or_the_check_is_gone(memory, proj, tmp_path, check, capsys, gone):  # noqa: F811
+    """The header says that the check will run on this session's change."""
+    check(MESSAGE)
+    for sid in ("s1", "s2"):
+        mem, _, _ = session(capsys, proj, tmp_path, sid)
+    state = mem.world().sessions["s2"].state
+    assert views.CHECK_HEADER in packet(mem, state)
+    check(MESSAGE, **gone)
+    text = packet(Memory.open(), state)
+    assert views.CHECK_HEADER not in text and (text == "") == ("messages" in gone)
+
+
+def test_in_another_project_it_is_not_shown(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(MESSAGE)
+    for sid in ("s1", "s2"):
+        mem, _, _ = session(capsys, proj, tmp_path, sid)
+    world = mem.world()
+    state = world.sessions["s2"].state
+    (rec,) = world.records.values()
+    assert views.declared(rec, world, mem.cfg, state.project) and not views.declared(rec, world, mem.cfg, "/elsewhere")
+
+
+def test_every_message_the_check_printed_is_learned_but_not_a_part_of_one(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(MESSAGE, OTHER, messages=[OTHER, MESSAGE, "the warehouse sends quantities", "a message it never prints"])
+    for sid in ("s1", "s2"):
+        mem, _, _ = session(capsys, proj, tmp_path, sid)
+    assert records(mem) == {MESSAGE: "L2", OTHER: "L2"}
+    assert packet(mem, mem.world().sessions["s2"].state) == f'{views.CHECK_HEADER}\n- "{OTHER}"\n- "{MESSAGE}"'
+
+
+def test_the_users_own_limit_stands_right_below_the_line(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(OTHER, messages=[OTHER])
+    for sid in ("s1", "s2"):
+        mem, _, _ = session(capsys, proj, tmp_path, sid)
+    (rid,) = mem.world().records
+    commands.run(mem, f"rkm qualify {rid} private helpers are not registered", "cli")
+    text = packet(mem, mem.world().sessions["s2"].state)
+    limit = next(r for r in mem.world().records if r != rid)
+    assert text.splitlines()[-2:] == [f'- "{OTHER}"', f'  - [{limit}] private helpers are not registered (Source: the user confirmed it.)']
+    assert views.SOURCED_HEADER not in text and rid not in text
+
+
+def test_a_line_shown_without_an_id_is_taken_back_by_its_words(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(OTHER, messages=[OTHER])
+    for sid in ("s1", "s2"):
+        session(capsys, proj, tmp_path, sid)
+    mem, _, _ = session(capsys, proj, tmp_path, "s3")
+    (rid,) = mem.world().records
+    commands.run(mem, f"rkm reject {rid}", "cli")
+    world, state = mem.world(), mem.world().sessions["s3"].state
+    view = views.packet(world, mem.labels(world), mem.cfg, state, arm="gated", channel="prompt")
+    assert views.since_shown(view, world, mem.labels(world), mem.cfg, state, "s3").render() == views.NO_LONGER.format(f'"{OTHER}"', "it")
+
+
+def test_confirming_one_says_that_agents_are_asked_to_meet_it(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(OTHER, messages=[OTHER])
+    mem, _, _ = session(capsys, proj, tmp_path, "s1")
+    (rid,) = mem.world().records
+    reply = commands.run(mem, f"rkm confirm {rid}", "cli")
+    assert f'Agents will read it as what your own check reported, and are asked to meet it: "{OTHER}"' in str(reply)
+    assert packet(mem, mem.world().sessions["s1"].state) == f'{views.CHECK_HEADER}\n- "{OTHER}"'
+
+
+def pin(proj, capsys):
+    (proj / "tests").mkdir()
+    (proj / "tests" / "test_calc.py").write_text(TESTS)
+    (proj / "calc.py").write_text(BAD)
+    Memory.open().pin_tests(str(proj))
+
+
+def view(mem, sid, channel="session_start", arm="gated", shown=()):
+    world = mem.world()
+    return views.packet(world, mem.labels(world), mem.cfg, world.sessions[sid].state, arm=arm, channel=channel, exclude=frozenset(shown))
+
+
+def test_a_message_that_is_a_pinned_tests_own_words_is_not_learned_beside_it(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(messages=[BOOLS], command=False)
+    pin(proj, capsys)
+    for sid in ("s1", "s2"):
+        mem, _, _ = session(capsys, proj, tmp_path, sid)
+    assert records(mem) == {SAID: "L2"}
+
+
+def test_a_message_that_became_a_pinned_test_is_shown_by_that_tests_line_with_its_limit(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(BOOLS, messages=[BOOLS])
+    for sid in ("s1", "s2"):
+        mem, _, _ = session(capsys, proj, tmp_path, sid)
+    (message,) = mem.world().records
+    commands.run(mem, f"rkm qualify {message} numpy booleans are allowed", "cli")
+    check(messages=[BOOLS], command=False)
+    pin(proj, capsys)
+    mem, _, _ = session(capsys, proj, tmp_path, "s3")
+    once = view(mem, "s3").render()  # the test failed once: the report calls it no rule, so it leaves out what the section asks to meet
+    assert once.startswith(views.CHECK_HEADER) and once.count(BOOLS) == 1
+    mem, _, _ = session(capsys, proj, tmp_path, "s4")
+    limit, test = (next(r.id for r in mem.world().records.values() if r.spec.content == c) for c in ("numpy booleans are allowed", SAID))
+    start = view(mem, "s4")
+    assert start.render().splitlines() == [
+        *views.PINNED_HEADER.splitlines(), f'- test_add_rejects_bool (tests/test_calc.py): "{BOOLS}"', f"  - [{limit}] numpy booleans are allowed (Source: the user confirmed it.)"]
+    assert start.record_ids == (test, message, limit)
+    assert view(mem, "s4", "prompt", shown=start.record_ids).render() == ""  # and the first prompt does not bring it back under the other header
+
+
+def test_a_limit_on_a_note_and_a_line_of_the_check_stands_with_both(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(OTHER, messages=[OTHER])
+    for sid in ("s1", "s2"):
+        mem, _, _ = session(capsys, proj, tmp_path, sid)
+    (rid,) = mem.world().records
+    note = {"record_id": "r_note", "kind": "constraint", "content": "every new function gets a docstring", "scope": {}}
+    limit = {"record_id": "r_limit", "kind": "constraint", "content": "private helpers are exempt", "scope": {}, "refines": [rid, "r_note"]}
+    mem.append(*(Event.new(Kind.RECORD_PROPOSED, Actor.MODEL, "s2", spec) for spec in (note, limit)))
+    mem.verdict("r_note", confirm=True)
+    mem.verdict("r_limit", confirm=True)
+    own, notes = packet(mem, mem.world().sessions["s2"].state).split("\n\n")
+    said = 'Note: "private helpers are exempt" (Source: the user confirmed it.)'
+    assert own.splitlines()[-2:] == [f'- "{OTHER}"', f"  - [r_limit] {said}"]
+    assert notes.splitlines()[-1] == f"- [r_limit] (on r_note) {said}" and rid not in notes
+
+
+def test_a_pin_without_a_python_test_is_no_check_that_can_run(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(MESSAGE)
+    for sid in ("s1", "s2"):
+        mem, _, _ = session(capsys, proj, tmp_path, sid)
+    (proj / "tests").mkdir()
+    (proj / "tests" / "calc.test.ts").write_text("test('adds', () => {})\n")
+    check(MESSAGE, command=False)
+    Memory.open().pin_tests(str(proj))
+    text = packet(Memory.open(), mem.world().sessions["s2"].state)
+    assert MESSAGE.replace('"', "'") in text.replace('"', "'") and views.CHECK_HEADER not in text
+
+
+def test_an_agent_that_asks_about_one_gets_the_line_and_its_section(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(OTHER, messages=[OTHER])
+    for sid in ("s1", "s2"):
+        mem, _, _ = session(capsys, proj, tmp_path, sid)
+    (rid,) = mem.world().records
+    told = server.explain(mem, rid)
+    assert (told["text"], told["section"]) == (f'"{OTHER}"', "check")
+    assert view(mem, "s2").to_json()["core"][0]["section"] == "check"
+
+
+def test_an_arm_that_shows_ids_takes_a_line_back_by_its_id(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(OTHER, messages=[OTHER], packet={"arms": ["ungated"]})
+    for sid in ("s1", "s2", "s3"):
+        mem, _, _ = session(capsys, proj, tmp_path, sid)
+    (rid,) = mem.world().records
+    commands.run(mem, f"rkm reject {rid}", "cli")
+    world = mem.world()
+    after = views.since_shown(view(mem, "s3", "prompt", "ungated"), world, mem.labels(world), mem.cfg, world.sessions["s3"].state, "s3")
+    assert (after.fallen, after.fallen_words) == ((rid,), ())
+
+
+def test_a_header_is_paid_for_only_when_it_is_shown(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(MESSAGE)
+    for sid in ("s1", "s2"):
+        mem, _, _ = session(capsys, proj, tmp_path, sid)
+    world = mem.world()
+    state = world.sessions["s2"].state
+    def shown(budget):
+        return views.packet(world, mem.labels(world), mem.cfg, state, arm="gated", channel="preview", budget_tokens=budget)
+    fits = sum(map(views.estimate_tokens, (views.SOURCED_HEADER, "", views.CHECK_HEADER, f'- "{MESSAGE}"')))
+    assert shown(fits).lines and not shown(fits - 1).lines

@@ -4,9 +4,9 @@ description: >-
   validation. The miner proposes nothing. The user's outcome check fails
   in s1 and s2 with a message the user declared for the check, and the runner,
   not the miner, proposes that message as a constraint: at L1 after its
-  first failure, at L2 after the second. In s3 the gated arm delivers it as
-  what the user's check printed, the scripted agent registers the new
-  function because its packet says so, and the check passes.
+  first failure, at L2 after the second. In s3 the gated arm delivers it
+  under the header of the user's own check, the scripted agent registers the
+  new function because its packet says so, and the check passes.
 start: 2027-02-01T12:00:00+00:00
 project: calc-uv
 fresh_project: true
@@ -61,6 +61,6 @@ sessions:
     agent: *work
     expect:
       - {record: "ops CLI check failed: the ops CLI offers only the functions registered in calc.OPERATIONS", delivered: true}
-      - {model_saw: "## Notes from earlier sessions (rka-memory)"}
-      - {model_saw: "The user's own acceptance check, which you are not shown, printed: \"ops CLI check failed: the ops CLI offers only the functions registered in calc.OPERATIONS\""}
+      - {model_saw: "## The user's own check (rka-memory)"}
+      - {model_saw: "- \"ops CLI check failed: the ops CLI offers only the functions registered in calc.OPERATIONS\""}
       - {outcome_check: true}

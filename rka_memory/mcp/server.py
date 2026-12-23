@@ -109,9 +109,11 @@ def explain(memory: Memory, record_id: str) -> dict[str, Any]:
     if Rung(found["rung"]) in DELIVERABLE:
         world = memory.current()
         rec = world.records[record_id]
+        own = views.on_its_own(rec, world, memory.cfg)
         # The line as packets show it. The rest of what a model proposed, the user was not shown when they confirmed it.
         return {
-            "text": views.sourced(rec, world, memory.labels(world), memory.cfg),
+            "text": own[1] if own else views.sourced(rec, world, memory.labels(world), memory.cfg),
+            **({"section": own[0]} if own else {}),
             "kind": rec.spec.kind.value,
             "steps": [{"tool": views.code(s.tool), "match": views.code(s.match)} for s in rec.spec.steps],
             **{k: v for k, v in found.items() if k != "record"},
@@ -139,7 +141,9 @@ def build_server(open_memory: Callable[[], Memory] = Memory.open, project_from_a
     def memory_packet(
         state: dict[str, Any] | None = None, budget_tokens: int | None = None, session_id: str | None = None
     ) -> dict[str, Any]:
-        """Notes for the current state that are in force, each with its source. Only if the
+        """What is in force for the current state: what the user's own tests and check reported
+        (lines with a `section`: a change has to meet them, unless the user's request says the
+        opposite), and notes, each with its source. Only if the
         user switched trials on, and with a `session_id`, also those being tested, which
         nobody has confirmed; their source says so.
 

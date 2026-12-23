@@ -97,11 +97,14 @@ def cannot_test(world: World, cfg: Config, projects: FieldConstraint, won: bool 
     pinned = any(pin.payload.get("tests") and projects.covers(root) for root, pin in world.pins.items())
     if not (cfg.outcome.command or pinned):
         return "no outcome check is configured to test it" + (" in its project" if world.pins else "")
-    if won:
-        return None
-    iso = cfg.isolation
-    missing = [f"checks.isolation.{key}" for key, value in (("python", iso.python), ("confine", iso.confine)) if not value]
+    missing = [] if won else check_lacks(cfg)
     return f"the outcome check cannot run without {' and '.join(missing)}" if missing else None
+
+
+def check_lacks(cfg: Config) -> list[str]:
+    """The settings without which the runner starts no outcome check."""
+    iso = cfg.isolation
+    return [f"checks.isolation.{key}" for key, value in (("python", iso.python), ("confine", iso.confine)) if not value]
 
 
 U_GRID = tuple(k / 20 for k in range(1, 20))

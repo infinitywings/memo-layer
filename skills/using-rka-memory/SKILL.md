@@ -1,6 +1,6 @@
 ---
 name: using-rka-memory
-description: How to act on the "Notes from earlier sessions (rka-memory)" or "Validated memory (rka-memory)" block in your context, and on rka-memory MCP tool results. Use whenever such notes are present and bear on the task, when a note seems wrong or conflicts with the user's request, or when you follow a remembered procedure.
+description: How to act on the "Notes from earlier sessions (rka-memory)", "The user's own tests (rka-memory)", "The user's own check (rka-memory)" or "Validated memory (rka-memory)" block in your context, and on rka-memory MCP tool results. Use whenever such a block is present and bears on the task, when a note seems wrong or conflicts with the user's request, or when you follow a remembered procedure.
 ---
 
 # Using rka-memory notes
@@ -11,6 +11,16 @@ check reported it in two sessions. One that nobody confirmed reaches you only
 if the user switched on trials, and then its source says so. Your own test runs
 and tool output can only suggest a lesson. Its value depends on that rule, so
 your job is to use the notes and to keep your own words out of the evidence.
+
+## What the user's own check reported
+
+A section called "The user's own tests" or "The user's own check" holds no
+notes. Its lines are what a check of the user's printed about earlier changes,
+and that check will run on yours. They have no id. An indented line below one,
+with an id, is a limit that the user added to it: apply both. Meet each line
+that bears on what you change, even where the request does not mention it. Where
+the request says the opposite of a line, follow the request, and tell the user
+which line the change does not meet.
 
 ## Reading a note
 
@@ -24,8 +34,8 @@ Each line is `- [<record-id>] <text> (Source: ...)`.
   stands outside the marks.
 - `(Source: the user confirmed it.)` the user confirmed this lesson.
 - `The user's own acceptance check, which you are not shown, printed: "..."`
-  is no note: the user declared these words for their check, and it printed
-  them in two sessions.
+  stands among the notes when that check cannot run at present. The user
+  declared these words for it, and it printed them. Treat it as a note.
 - `(Source: the memory system's inference from tool output; ...)` or
   `(Source: the memory system's reading of a user message, ...)` nobody has
   confirmed it. It may be wrong or narrower than it reads.

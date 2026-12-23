@@ -95,7 +95,7 @@ def test_what_a_pinned_test_reported_stands_apart_from_the_notes(pinned, capsys,
     rule = "every function has a docstring"
     world = mem.world()
     said = next(r.id for r in world.records.values() if r.spec.content == SAID)
-    line = views.Line(said, views.text_of(world.records[said], world, mem.cfg, True), pinned=True)
+    line = views.Line(said, views.text_of(world.records[said], world, mem.cfg, True), section="tests")
     note = views.Line("r_1", f'The user said: "{rule}"', stated=True)
     text = views.View("gated", "session_start", sourced=True, core=(note, line)).render()
     tests, notes = text.split("\n\n")
@@ -132,7 +132,7 @@ def test_a_message_of_the_config_that_begins_like_a_pinned_test_is_not_shown_as_
         mem, _, _ = session(capsys, proj, tmp_path, sid)
     assert records(mem) == {message: "L2"}
     lines, text = shown_as_tests(mem, mem.world().sessions["s2"].state)
-    assert lines == [] and f'The user\'s own acceptance check, which you are not shown, printed: "{message}"' in text
+    assert lines == [] and text == f'{views.CHECK_HEADER}\n- "{message}"'
 
 
 def test_a_view_without_that_header_says_whose_test_it_is_and_that_it_failed(pinned, capsys, tmp_path):

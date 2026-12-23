@@ -40,21 +40,14 @@ def test_the_texts_differ_in_what_their_arm_names_and_in_nothing_else(fixture):
 
 
 @pytest.mark.parametrize("fixture", FIXTURES)
-def test_two_arms_are_what_the_product_shows_today(fixture):
-    said, lg = e19.message(fixture), Ledger()
-    for sid in ("s1", "s2"):
-        lg.start(sid, **UV)
-        if sid == "s1":
-            lg.propose(sid, "r_e72215adf1df7e22df723", kind=RecordKind.CONSTRAINT, content=said)
-        lg.link("r_e72215adf1df7e22df723", lg.outcome_output(sid, 1, f"{said}\n"), statement={"quote": said})
-        lg.end(sid)
-    cfg, world = attested(checks={"outcome": {"command": ["true"], "messages": [said]}}), project(lg.events)
-    shown = views.packet(world, label(world, cfg, lg.clock), cfg, State(**UV), arm="gated", channel="session_start").render().splitlines()
-    note = e19.memory(fixture, "note").splitlines()
-    assert shown == [*note[:2], note[3]]
+def test_two_arms_are_what_the_product_shows_since_the_run(fixture):
+    """`note` and `tests` were what it showed when the run was registered."""
+    rule = views.Line("r_001a2205104552325b1e1", e19.memory(fixture, "nonei").splitlines()[2].partition("] ")[2], stated=True)
     name, sentence, _ = e19.e5.REQUIREMENT[fixture]
-    lines = (views.Line("r_x", pins.reported(pins.sentence(name, e19.e5.CI, sentence)), pinned=True), views.Line("r_001a2205104552325b1e1", note[2].partition("] ")[2], stated=True))
-    assert views.View("gated", "session_start", sourced=True, core=lines).render() == e19.memory(fixture, "tests")
+    said = {"testsy": views.Line("r_x", pins.reported(pins.sentence(name, e19.e5.CI, sentence)), section="tests"),
+            "ordery": views.Line("r_x", f'"{views.capped(e19.message(fixture))}"', section="check")}
+    for form, line in said.items():
+        assert views.View("gated", "session_start", sourced=True, core=(line, rule)).render() == e19.memory(fixture, form)
 
 
 def test_the_document_holds_the_texts_the_requests_and_the_readers_instruction():

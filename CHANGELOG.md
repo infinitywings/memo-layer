@@ -15,6 +15,7 @@ Follow "Upgrade" in [INSTALL.md](INSTALL.md), start new sessions, and run `rka-m
 - **Tests you already pinned, in a project with `.pytest.ini`, `pytest.toml` or `.pytest.toml`.** Run `rka-memory tests pin` again.
 - **You set up your tests as the check and used randomized trials.** They are off now. Set `trials: {enabled: true}` to keep them. Otherwise type `rkm confirm <id>` for each lesson that only a trial had validated and that you want to keep, then run `rka-memory export-skills` once, which takes the skill files of the others away. `rka-memory status` lists such a lesson at L1, and the history in `rka-memory explain <id>` shows the trial. A confirmed procedure starts again at L2, where its skill loads only when you call it.
 - **Rules you stated before.** A few may fall back to L1: those whose words were cut from a sentence that negates them or asks a question, and those that rested only on 一直 or on a standing phrase inside a longer word. Look for them in `rka-memory status`. `rkm confirm <id>` settles each.
+- **You listed messages under `checks.outcome.messages`.** They are no longer advice: agents are asked to meet them. Look through the list, and take out what a change need not do.
 
 ### Your rules
 
@@ -46,7 +47,10 @@ Follow "Upgrade" in [INSTALL.md](INSTALL.md), start new sessions, and run `rka-m
 
 - New: `rka-memory tests pin` marks tests you wrote as your check. When a session ends, your version of them runs on the work the agent left. A failure that comes back in a second session becomes a validated record. Nothing runs until `checks.isolation.python` and `checks.isolation.confine` are set.
 - A failure that became a record is shown to the agent as your test, which its change has to meet, and no longer as a note to treat as advice. On one project where agents used to leave such a line alone, three models followed it every time.
-- New: after such a failure the next session starts with a report of which tests failed. It is the state of your check and not a rule. `packet.status`, on by default.
+- The same now holds for a message you listed for a check of your own (`checks.outcome.messages`), once the check printed it in two sessions. If a check prints several of your messages, each is learned, and no longer only the first.
+- If you ask for the opposite of such a line in a session, the agent is told to follow you and to say which line the change does not meet. Without that sentence three Claude models kept an exception for the check in up to 29 of 34 sessions whose request ruled the line out only in general words. A request that named the thing was always followed (docs/E19.md).
+- What you add to such a line with `rkm qualify` stands right below it.
+- New: after a pinned test fails, the next session starts with a report of which tests failed. It is the state of your check and not a rule. `packet.status`, on by default.
 - New: `checks.isolation.confine: auto`, a sandbox for your check that comes with the package: bubblewrap on Linux and sandbox-exec on macOS. It is off until you set it. The macOS version has not been run on a Mac yet.
 - The check runs in the background, so Claude Code's limit of 1.5 seconds on session-end hooks no longer cuts it off, and `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` is no longer needed. A new session in the same project waits up to 10 seconds for the result.
 - A pinned check passes only when pytest reports that every test it took from your files ran and none failed. A run that ends with 0 without showing this gives no result. A skip in a pinned file is no failure; one raised by code you did not pin leaves the check without a result. Your own `checks.outcome.command` still passes by its exit code.
