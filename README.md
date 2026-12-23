@@ -157,7 +157,7 @@ L2   r_001a29a6fe24f649e1871  preference  always write a one-line docstring for 
 
 Type an `rkm` command as the whole prompt. It is recorded as yours and never reaches the model. To use the short name `rka-memory` in a terminal, run this once: `uv tool install ~/.local/share/rka-memory/memo-layer`.
 
-Your own tests as the check and the test report are **off after this install**. rka-memory runs your tests on code the agent wrote, so it needs a sandbox. One comes with the package, bubblewrap on Linux and `sandbox-exec` on macOS (not yet run on a Mac), and is off until you set `confine: auto`. [The manual](docs/MANUAL.md#use-your-own-tests-as-the-check) has the details.
+Your own tests as the check and the test report are **off after this install**. rka-memory runs your tests on code the agent wrote, so it needs a sandbox. One comes with the package, bubblewrap on Linux and `sandbox-exec` on macOS, and is off until you set `confine: auto`. [The manual](docs/MANUAL.md#use-your-own-tests-as-the-check) has the details.
 
 ### Supported agents
 
