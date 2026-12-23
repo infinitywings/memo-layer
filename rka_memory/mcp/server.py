@@ -139,8 +139,9 @@ def build_server(open_memory: Callable[[], Memory] = Memory.open, project_from_a
     def memory_packet(
         state: dict[str, Any] | None = None, budget_tokens: int | None = None, session_id: str | None = None
     ) -> dict[str, Any]:
-        """Notes for the current state, each with its source: those in force and, with a
-        `session_id`, those being tested, which nobody has confirmed.
+        """Notes for the current state that are in force, each with its source. Only if the
+        user switched trials on, and with a `session_id`, also those being tested, which
+        nobody has confirmed; their source says so.
 
         `state` holds task_class, toolchain, model_id, user_context; omit it to use
         the state detected from the working directory. Fields left out of a given state

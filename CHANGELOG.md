@@ -13,7 +13,7 @@ Follow "Upgrade" in [INSTALL.md](INSTALL.md), start new sessions, and run `rka-m
 - **You set `RKA_MEMORY_DIR` but not `RKA_MEMORY_CONFIG`.** The config is now `config.yaml` in that directory. Move your file there or set `RKA_MEMORY_CONFIG`. Until then the defaults apply, and they send session text to the miner.
 - **RKA Core with a project you made by hand.** Sync refuses it now. Take `core.project_id` out of the config and run `rka-memory init`.
 - **Tests you already pinned, in a project with `.pytest.ini`, `pytest.toml` or `.pytest.toml`.** Run `rka-memory tests pin` again.
-- **You set up your tests as the check and used randomized trials.** They are off now. Set `trials: {enabled: true}` to keep them. Otherwise run `rka-memory export-skills` once, and `rkm confirm <id>` on any lesson that only a trial had validated and that you want to keep; `rka-memory status` lists it at L1.
+- **You set up your tests as the check and used randomized trials.** They are off now. Set `trials: {enabled: true}` to keep them. Otherwise type `rkm confirm <id>` for each lesson that only a trial had validated and that you want to keep, then run `rka-memory export-skills` once, which takes the skill files of the others away. `rka-memory status` lists such a lesson at L1, and the history in `rka-memory explain <id>` shows the trial. A confirmed procedure starts again at L2, where its skill loads only when you call it.
 - **Rules you stated before.** A few may fall back to L1: those whose words were cut from a sentence that negates them or asks a question, and those that rested only on 一直 or on a standing phrase inside a longer word. Look for them in `rka-memory status`. `rkm confirm <id>` settles each.
 
 ### Your rules
