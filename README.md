@@ -103,7 +103,7 @@ The other results, including the ones that did not go our way. A planted false c
 | Does it keep a lesson that came up once and that nobody confirmed? | **No.** Later questions answered correctly: 8% with the gate, 7% with no memory, 52% with a model's notes | GPT, 100 items from ImplicitMemBench ([E3](docs/E3.md)) |
 | What if you confirm without reading? | The false claim is followed in **88% to 100%** of sessions | GPT, simulated user ([E2c](docs/E2C.md)) |
 
-The coding experiments (E2, E2b, E2c, E4 to E11 and E14 to E20) cover more than 10,000 agent sessions on DeepSeek, GPT and Claude models. More than two thirds ran on three small projects we built for testing. [STATUS](docs/STATUS.md) lists every experiment, and each one's own document gives its limits.
+The coding experiments (E2, E2b, E2c, E4 to E11 and E14 to E21) cover more than 10,000 agent sessions on DeepSeek, GPT and Claude models. More than two thirds ran on three small projects we built for testing. [STATUS](docs/STATUS.md) lists every experiment, and each one's own document gives its limits.
 
 ## Quick start
 

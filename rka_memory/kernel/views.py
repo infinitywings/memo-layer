@@ -94,10 +94,14 @@ NO_LONGER = "(No longer in force, though shown earlier in this session: {}. Do n
 AMENDMENTS = "### Amendments to the records above"
 UNVALIDATED = "### Not yet validated"
 TRIAL = "### Being tested"
+# After one failure. Without the sentence on where the tests are, agents looked for the file, did not find it, and set the report
+# aside in 46 of 51 sessions on one project (docs/E21.md). The last sentence raised following on Haiku beside it.
 STATUS_HEADER = (
     "## State of the user's last check (rka-memory)\n"
     "When the last session in this project ended, the user's own tests were run on the change and the ones below failed. "
-    "This is the state of that check, not a rule: it stands until those tests pass."
+    "The copy that runs is kept outside this workspace, so you may not find it here. "
+    "This is the state of that check, not a rule: it stands until those tests pass. "
+    "Where the request says the opposite of a line, follow the request, and tell the user which line the change does not meet."
 )
 # What the user's pinned tests reported, apart from the notes: a header that calls every line advice from an earlier
 # session made some models set these aside for want of the test file (docs/E14.md, docs/E16.md). The words hold whether

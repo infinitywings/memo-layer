@@ -13,6 +13,8 @@ import e17_bench as e17  # noqa: E402
 import e19_bench as e19  # noqa: E402
 import e20_bench as e20  # noqa: E402
 import e21_bench as e21  # noqa: E402
+from rka_memory import pins  # noqa: E402
+from rka_memory.kernel import views  # noqa: E402
 
 FIXTURES = ("calc", "textkit", "stockbook")
 HAIKU, SONNET, OPUS = e21.MODELS
@@ -27,6 +29,14 @@ def test_each_arm_adds_one_sentence_to_the_one_before(fixture):
     # `once` is E19's `state` with two sentences more.
     assert text["once"].replace(f"{e21.KEEPS[1]} ", "").replace(e19.FIRST, "") == e19.memory(fixture, "state")
     assert e21.KEEPS[0] in e19.TESTS and e21.KEEPS[1] in e19.ORDER and all(e21.memory(fixture, w) == text[w.removesuffix("i")] for w in e21.WORDS)
+
+
+@pytest.mark.parametrize("fixture", FIXTURES)
+def test_the_product_shows_the_report_in_the_words_of_outy_since_the_run(fixture):
+    name, sentence, _ = e19.e5.REQUIREMENT[fixture]
+    rule = views.Line("r_001a2205104552325b1e1", f'The user said: "{e20.e14.RULES[fixture]}"', stated=True)
+    view = views.View("gated", "session_start", sourced=True, core=(rule,), status=(pins.sentence(name, e19.e5.CI, sentence),))
+    assert view.render() == e21.memory(fixture, "outy")
 
 
 def test_the_plan_and_the_document_agree():
