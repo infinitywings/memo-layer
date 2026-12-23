@@ -47,6 +47,7 @@ from rka_memory.domain import (
     integrity,
     parse_ts,
 )
+from rka_memory.kernel.evidence import printed_messages
 from rka_memory.ledger import checks as runner_checks
 from rka_memory.ledger import guard, health, signals
 from rka_memory.ledger import state as state_mod
@@ -335,9 +336,8 @@ def _check_words(printed: Event, cfg: Any) -> list[str]:
     each message of `checks.outcome.messages` it printed, as the user wrote
     it, and the sentence of each pinned test the runner saw fail
     (docs/E5.md). The kernel checks each against the declaration again."""
-    output = collapse(str(printed.payload.get("output") or ""))
     reported = [s for s in printed.payload.get("failed") or () if isinstance(s, str)]
-    return [*dict.fromkeys(m for m in map(collapse, cfg.outcome.messages) if m in output), *reported]
+    return [*printed_messages(str(printed.payload.get("output") or ""), cfg), *reported]
 
 
 def _check_record(memory: Memory, session_id: str, outcome: list[Event]) -> list[Event]:

@@ -40,8 +40,8 @@ weights:                      # grounding weight per event kind (absent kinds ne
 
 packet:
   budget_tokens: 1200
-  # While the project's last check failed on tests you pinned, start each session with which ones failed.
-  # It is a report of that check and no record (docs/E8.md).
+  # While the project's last check stands at a failure, start each session with which of your pinned tests failed, or which
+  # of `checks.outcome.messages` it printed. It is a report of that check and no record (docs/E8.md, docs/E21.md).
   status: true
   arms: [gated]               # rotated by calendar day; experiments use [gated, none], and `ungated` is the L1-everything baseline
 
@@ -107,8 +107,9 @@ checks:                       # when a session's test results are weak (DESIGN_V
   # The user's own check of a session's work, such as their CI or an acceptance script: run when a session ends
   # in a copy of the project, through the isolation's confinement; `{python}` is its interpreter. Its
   # verdict is a trial's outcome (DESIGN_V2 5.3); what it printed is an observation the miner may cite.
-  # `messages`: sentences the check prints only when it fails, each written as something a change must do. One that
-  # it printed in two sessions is shown to every later session in the project, which is asked to meet it.
+  # `messages`: sentences the check prints only when it fails, each written as something a change must do. The next
+  # session is told which it printed. One that it printed in two sessions is shown to every later session in the project,
+  # which is asked to meet it.
   outcome: {command: null, messages: [], budget_seconds: 60}
 
 graph:

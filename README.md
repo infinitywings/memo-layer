@@ -54,7 +54,7 @@ You can take any lesson out with `rkm reject <id> <reason>`.
 <details>
 <summary>What the agent can see besides validated lessons</summary>
 
-- **A test report.** After the tests you marked as your check fail, the next session is told which ones failed. It describes the last run and is not itself kept as a rule. It needs your tests set up as the check.
+- **A test report.** After your check fails, the next session is told which of your marked tests failed, or which of the messages you listed for a check of your own it printed. It describes the last run and is not itself kept as a rule. It needs your check set up.
 - **A lesson on trial, only if you switch trials on.** `trials.enabled: true` tests a lesson that nobody confirmed: about half of the sessions see it, and your check scores the difference. Trials are off by default because an "unconfirmed" label does not make such a lesson safe. A false one whose own words demand to be followed was followed more often by three of six models, label and all ([E17](docs/E17.md)), and in the ordinary wording of such a note Sonnet followed a false one in 27% of sessions and gpt-6-luna in 57% ([E18](docs/E18.md)). They are also slow: a large effect usually needs up to about 20 sessions.
 
 </details>

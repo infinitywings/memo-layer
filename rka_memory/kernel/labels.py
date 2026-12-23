@@ -486,7 +486,8 @@ def _label_one(
         l2, since = True, threshold
         why = "the user's check printed its words in two sessions" if attested else "independent grounding in enough distinct sessions"
     elif attested and cfg.trials.entry == "threshold" and not meets_l2(support, cfg):
-        why = "hypothesis: model-made support only"
+        seen = rec.proposed.actor is Actor.RUNNER
+        why = "the user's check printed its words in one session: needs a second, or the user's confirm" if seen else "hypothesis: model-made support only"
     elif not attested and rec.spec.kind in DESCRIPTIVE:
         why = "independent grounding below threshold"
     elif (attested and cfg.trials.entry == "open") or meets_l2(support, cfg):

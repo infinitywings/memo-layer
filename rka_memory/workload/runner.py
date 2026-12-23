@@ -464,7 +464,8 @@ class StreamRun:
             # dsh gets skills through the plugin, which follows the packet arm;
             # SKILL.md files in reach would hand them to every session
             "skills": {"dir": str(p.skills), "export_files": False},
-            "packet": {"arms": ["gated"]},
+            # No report of the last check: there was none for a declared message before 2026-12-23. A stream that tests it says `status: true`.
+            "packet": {"arms": ["gated"], "status": False},
             # On when these streams were written and registered; a stream that tests today's default says `false`.
             "trials": {"enabled": True},
         }

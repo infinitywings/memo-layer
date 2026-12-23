@@ -161,7 +161,6 @@ class Config:
     outcome: OutcomeConfig = field(default_factory=OutcomeConfig)
     # Who composes this install's prompts: user, app, or auto (by entry point).
     prompts_author: str = "auto"
-    # Show the miner's reading of a pinned test's failure under its record (docs/E5.md).
     # The state of the project's last failed check, at a session's start (docs/DESIGN_V4.md 5a).
     packet_status: bool = True
     # The runner proposes how the tests were got to run, for the user's confirm (docs/DESIGN_V4.md Section 4).

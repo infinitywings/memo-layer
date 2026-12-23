@@ -174,6 +174,7 @@ class Run(e4.Run):
         cfg = super().memory_config()
         # The pin is the check: no acceptance script and no declared messages.
         cfg["checks"]["outcome"] = {"budget_seconds": 60}
+        cfg["packet"]["status"] = True  # the report of pinned tests, which E11 ran with
         return cfg
 
     def setup(self) -> None:

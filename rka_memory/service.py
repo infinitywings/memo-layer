@@ -206,7 +206,7 @@ class Memory:
                     "arm": view.arm,
                     "channel": channel,
                     "omitted_count": len(view.omitted),
-                    "status": len(view.status),
+                    "status": len(view.status) + len(view.printed),
                     "ledger_revision": view.ledger_revision,
                     "budget_tokens": view.budget_tokens,
                     "view_hash": view.hash,

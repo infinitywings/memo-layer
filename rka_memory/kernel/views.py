@@ -8,7 +8,8 @@ change between sessions and would break the cached prefix.
 
 Layout. What the user's own check reported comes first, in sections of its own
 (`SECTIONS`): it is no note, so it has no id and no source, and its header asks
-to meet it. Then, for reuse of the provider's prefix cache across sessions:
+to meet it. Before that, at a session's start, stands the report of the last
+check, which asks for nothing. Then, for reuse of the provider's prefix cache across sessions:
 
 1. the stable core: deliverable records in the order in which each began its
    current stretch at L2 (`Label.since`), oldest first, so a newly validated
@@ -65,7 +66,7 @@ from rka_memory.domain import (
     testimony,
 )
 from rka_memory import pins
-from rka_memory.kernel.evidence import affirmation, counted, pinned_sentences, statement
+from rka_memory.kernel.evidence import affirmation, counted, pinned_sentences, printed_messages, statement
 from rka_memory.kernel.labels import DELIVERABLE, Labels, valid
 from rka_memory.kernel.trials import check_lacks
 from rka_memory.miner.dedup import in_users_words
@@ -101,6 +102,14 @@ STATUS_HEADER = (
     "When the last session in this project ended, the user's own tests were run on the change and the ones below failed. "
     "The copy that runs is kept outside this workspace, so you may not find it here. "
     "This is the state of that check, not a rule: it stands until those tests pass. "
+    "Where the request says the opposite of a line, follow the request, and tell the user which line the change does not meet."
+)
+# The same for messages that the user declared for a check of their own and that it printed when it failed (docs/E21.md, arm `once`).
+CHECK_STATUS_HEADER = (
+    "## State of the user's last check (rka-memory)\n"
+    "When the last session in this project ended, the user's own check was run on the change. It failed and printed the line below. "
+    "You may not find the check in this workspace. "
+    "This is the state of that check, not a rule: it stands until the check passes. "
     "Where the request says the opposite of a line, follow the request, and tell the user which line the change does not meet."
 )
 # What the user's pinned tests reported, apart from the notes: a header that calls every line advice from an earlier
@@ -264,12 +273,15 @@ def declared(rec: RecordState, world: World, cfg: Config, project: str | None) -
     these."""
     if rec.spec.kind is RecordKind.DECISION or not from_check(rec, world) or not rec.scope.project.covers(project):
         return False
-    pin = world.pins.get(project or "")
-    if not (cfg.outcome.command or (pin and pin.payload.get("tests"))) or check_lacks(cfg):
-        return False
-    if pinned_test(rec, world, cfg, project) or not check_printed(rec, world, cfg):
+    if not check_can_run(world, cfg, project) or pinned_test(rec, world, cfg, project) or not check_printed(rec, world, cfg):
         return False
     return any(collapse(m) == collapse(rec.spec.content) for m in cfg.outcome.messages)
+
+
+def check_can_run(world: World, cfg: Config, project: str | None) -> bool:
+    """The user's check has a command or a pinned test in `project`, and the settings that the runner needs to start it."""
+    pin = world.pins.get(project or "")
+    return bool(cfg.outcome.command or (pin and pin.payload.get("tests"))) and not check_lacks(cfg)
 
 
 def on_its_own(rec: RecordState, world: World, cfg: Config, *projects: str | None) -> tuple[str, str] | None:
@@ -401,6 +413,10 @@ class View:
     notes: str = ""
     # The runner's sentences for the pinned tests the project's last check failed (docs/DESIGN_V4.md 5a).
     status: tuple[str, ...] = ()
+    # The messages the user declared for their check that it printed when it failed (`printed_last`).
+    printed: tuple[str, ...] = ()
+    # The records of what those two name, by id and words: what the user added to one stands below its line.
+    named: tuple[tuple[str, str], ...] = ()
     # What the packet changes about the ones the session got before (`since_shown`).
     in_order: tuple[str, ...] = ()
     fallen: tuple[str, ...] = ()
@@ -426,11 +442,17 @@ class View:
 
     @property
     def _status(self) -> str:
-        if not self.status:
-            return ""
-        shown = self.status[:MAX_STATUS]
-        more = [f"({len(self.status) - len(shown)} more failed.)"] if len(self.status) > len(shown) else []
-        return "\n".join([STATUS_HEADER, *(f"- {said}" for said in shown), *more])
+        said = CHECK_STATUS_HEADER if len(self.printed) == 1 else CHECK_STATUS_HEADER.replace("the line below", "the lines below")
+        out = []
+        for header, words, what in ((STATUS_HEADER, self.status, "failed"), (said, self.printed, "printed")):
+            if words:
+                lines = [header]
+                for m in words[:MAX_STATUS]:
+                    lines.append(f"- {m}" if what == "failed" else f'- "{capped(m)}"')
+                    lines += [q.below() for q in self.amendments if any(rid in q.under and named == collapse(m) for rid, named in self.named)]
+                more = [f"({len(words) - MAX_STATUS} more {what}.)"] if len(words) > MAX_STATUS else []
+                out.append("\n".join([*lines, *more]))
+        return "\n\n".join(out)
 
     def _section(self, name: str) -> str:
         out = []
@@ -473,6 +495,13 @@ class View:
             parts += ["", f"({len(self.omitted)} more records omitted for budget.)"]
         return "\n".join(parts)
 
+    def settled(self) -> View:
+        """Without what qualifies a reported line that is not shown after all: a line that is not rendered may not be logged as shown."""
+        shown = {collapse(m) for words in (self.status, self.printed) for m in words[:MAX_STATUS]}
+        gone = {rid for rid, words in self.named if words not in shown}
+        kept = [replace(q, under=tuple(t for t in q.under if t not in gone)) for q in self.amendments if not q.under or q.targets or not gone.issuperset(q.under)]
+        return replace(self, amendments=tuple(kept))
+
     @cached_property
     def hash(self) -> str:
         return hashlib.sha256(self.render().encode()).hexdigest()
@@ -488,7 +517,7 @@ class View:
             "omitted": list(self.omitted),
             "ledger_revision": self.ledger_revision,
             "notes": self.notes,
-            "status": list(self.status),
+            "status": [*self.status, *self.printed],
             "hash": self.hash,
         }
 
@@ -504,6 +533,49 @@ def last_check(world: World, project: str | None) -> Event | None:
     return next((c for c in reversed(checks) if c.session_id == ends[-1].session_id), None)
 
 
+def failed_last(world: World, project: str | None) -> tuple[Event, Event] | tuple[None, None]:
+    """The project's last outcome check and what it printed, if it failed. One
+    that is due and has not reported says nothing, and neither does the one
+    before it."""
+    last = last_check(world, project)
+    if last is None or last.payload.get("passed") is not False:
+        return None, None
+    result = next((e for e in world.session(last.session_id).events
+                   if e.kind is Kind.TOOL_RESULT and e.actor is Actor.ENV and e.payload.get("tool") == OUTCOME_CHECK
+                   and world.before(last.id, e.id)), None)
+    return (last, result) if result else (None, None)
+
+
+def printed_last(world: World, labels: Labels, cfg: Config, state: State) -> tuple[str, ...]:
+    """The messages the user declared for their check that the project's last
+    one printed when it failed, while that is still the state of things: the
+    message is in the config today, and the check can run. A check that passes
+    ends it, and so does any word of the user's that takes the message back here
+    (`taken_back`). One that is only a part of another, or of the sentence of a
+    test that failed, says nothing more. The PI decided on 2026-12-23 that one failure is enough
+    (docs/DESIGN_V4.md D9)."""
+    _, result = failed_last(world, state.project)
+    if result is None or cfg.gate.validation != "attested" or result.payload.get("exit_code") in (0, None) or not check_can_run(world, cfg, state.project):
+        return ()
+    hidden = superseded(world, labels, cfg, state)
+    ruled = {collapse(r.spec.content) for r in check_records(world, state) if r.id in hidden or taken_back(r, world, labels, state)}
+    found = printed_messages(str(result.payload.get("output") or ""), cfg)
+    failed = [collapse(s) for s in result.payload.get("failed") or () if isinstance(s, str)]
+    return tuple(m for m in found if m not in ruled and not any(m != other and m in other for other in (*found, *failed)))
+
+
+def check_records(world: World, state: State) -> list[RecordState]:
+    """What the runner recorded of the user's check in this project, closed or not."""
+    return [r for r in world.records.values() if from_check(r, world) and r.spec.scope.project.covers(state.project)]
+
+
+def taken_back(rec: RecordState, world: World, labels: Labels, state: State) -> bool:
+    """The user rejected the record, reworded it, closed it for this state, or said something against it."""
+    lab = labels.by_id[rec.id]
+    against = any(world.events[e].actor is Actor.USER for e in lab.counters)
+    return lab.withdrawn or against or not rec.scope.covers(state) or any(a.record_id not in labels.withdrawn for a in world.replaced_by(rec.id))
+
+
 def status(world: World, cfg: Config, state: State) -> tuple[str, ...]:
     """The runner's sentences for the pinned tests that the project's last
     outcome check reported failed, while that is still the state of things:
@@ -513,15 +585,11 @@ def status(world: World, cfg: Config, state: State) -> tuple[str, ...]:
     record's rung: the words are a pinned test's name and literal, and the
     event is the runner's own check (docs/E8.md)."""
     pin = world.pins.get(state.project or "")
-    last = last_check(world, state.project)
-    # One that is due and has not reported says nothing, and neither does the one before it.
-    if pin is None or last is None or last.payload.get("passed") is not False or not last.payload.get("pin"):
+    last, result = failed_last(world, state.project)
+    if pin is None or result is None or not last.payload.get("pin"):
         return ()
     ran = [p for p in world.pin_history.get(state.project or "", ()) if world.before(p.id, last.id)]
-    result = next((e for e in world.session(last.session_id).events
-                   if e.kind is Kind.TOOL_RESULT and e.actor is Actor.ENV and e.payload.get("tool") == OUTCOME_CHECK
-                   and world.before(last.id, e.id)), None)
-    if not ran or result is None:
+    if not ran:
         return ()
     then, now = ran[-1].payload, pin.payload
     same = {path: tests for path, tests in (now.get("tests") or {}).items()
@@ -582,12 +650,15 @@ def since_shown(view: View, world: World, labels: Labels, cfg: Config, state: St
     here = [world.records[line.record_id] for line in view.core if line.stated]
     before = [r for r in standing if r.id not in view.record_ids and stated(r, world, cfg)]
     rules = sorted([*before, *here], key=lambda r: last_said(r, world, cfg)) if view.sourced and before and here else []
+    gone = {collapse(r.spec.content) for r in fallen}
     return replace(
         view,
+        status=tuple(said for said in view.status if collapse(said) not in gone),
+        printed=tuple(m for m in view.printed if m not in gone),
         in_order=tuple(r.id for r in rules),
         fallen=tuple(r.id for r in fallen if not unnamed(r)),
         fallen_words=tuple(unnamed(r) for r in fallen if unnamed(r)),
-    )
+    ).settled()
 
 
 def unsettled(world: World, labels: Labels, cfg: Config) -> list[str]:
@@ -653,13 +724,18 @@ def packet(
     empty = View(arm, channel, sourced=with_sources, ledger_revision=world.revision, budget_tokens=budget)
     if arm in ("none", "notepad"):
         return empty
-    report = status(world, cfg, state) if cfg.packet_status and channel == "session_start" else ()
+    starts = cfg.packet_status and channel == "session_start"
+    report = status(world, cfg, state) if starts else ()
+    printed = printed_last(world, labels, cfg, state) if starts else ()
     hidden = exclude | superseded(world, labels, cfg, state)
     chosen = [r for r in world.records.values() if r.id not in hidden and valid(labels, r, state, world)]
     if arm == "stated":
         chosen = [r for r in chosen if labels.by_id[r.id].affirmed]
     core_ids = {r.id for r in chosen if not r.spec.refines}
-    amendments = {r.id: tuple(t for t in r.spec.refines if t in core_ids) for r in chosen if r.spec.refines}
+    # What the report names is in no other section, and what the user added to it still counts.
+    told = {*map(collapse, report), *printed} if with_sources else set()
+    named = {r.id: words for r in check_records(world, state) if r.id not in core_ids and (words := collapse(r.spec.content)) in told}
+    amendments = {r.id: tuple(t for t in r.spec.refines if t in core_ids or t in named) for r in chosen if r.spec.refines}
     amendments = {rid: targets for rid, targets in amendments.items() if targets}
     selected = [r for r in chosen if r.id in core_ids or r.id in amendments]
     unvalidated: list[RecordState] = []
@@ -691,7 +767,7 @@ def packet(
         if own := apart(r):
             return Line(rid, own[1], targets, section=own[0], also=tuple(m for m, t in shown_by.items() if t == rid))
         text = sourced(r, world, labels, cfg) if with_sources else text_of(r, world, cfg)
-        lines = {t: found[1] for t in targets if (found := apart(world.records[t]))}
+        lines = {t: f'"{capped(named[t])}"' if t in named else found[1] for t in targets if t in named or (found := apart(world.records[t]))}
         noted = tuple(t for t in targets if t not in lines)
         if labels.by_id[rid].affirmed:
             return Line(rid, text, noted, stated(r, world, cfg), under=tuple(lines))
@@ -714,8 +790,19 @@ def packet(
     groups += [[r] for r in sorted(unvalidated, key=lambda r: world.position[r.proposed.id])]
     kept: set[str] = set()
     omitted: list[str] = []
-    used = estimate_tokens(SOURCED_HEADER if with_sources else HEADER) + estimate_tokens(replace(empty, status=report).render())
     opened: set[str] = set()
+
+    def reported(asked: set[str]) -> tuple[tuple[str, ...], tuple[str, ...]]:
+        """The report without what stands under a header that asks to meet it: the report calls its lines no rule."""
+        failed = tuple(said for said in report if collapse(said) not in asked and not any(says(said, words) for words in asked))
+        return failed, tuple(m for m in printed if not any(m in said for said in (*asked, *map(collapse, failed))))
+
+    def report_cost(asked: set[str]) -> int:
+        failed, messages = reported(asked)
+        return estimate_tokens(replace(empty, status=failed, printed=messages).render())
+
+    asked = {collapse(r.spec.content) for r in selected if line(r.id).section}
+    used = estimate_tokens(SOURCED_HEADER if with_sources else HEADER) + report_cost(asked)
 
     def cost(lines: list[Line]) -> int:
         """With the header of each section that these lines are the first of."""
@@ -725,14 +812,18 @@ def packet(
         lines = [line(r.id) for r in group]
         if used + cost(lines) > budget:
             omitted += [rid for r in sorted(group, key=since) for rid in (r.id, *line(r.id).also)]
+            back = {collapse(r.spec.content) for r in group if line(r.id).section}  # to the report, which names it again
+            used += report_cost(asked - back) - report_cost(asked) if back else 0
+            asked -= back
             continue
         used += cost(lines)
         kept.update(r.id for r in group)
         opened |= {ln.section for ln in lines}
     in_order = sorted((r for r in selected if r.id in kept), key=since)
-    # What stands under a header that asks to meet it is not reported as well: the report calls its lines no rule.
-    asked = {collapse(r.spec.content) for r in in_order if line(r.id).section}
-    report = tuple(said for said in report if collapse(said) not in asked and not any(says(said, words) for words in asked))
+    report, printed = reported(asked)
+    # The arms without sections list the record itself.
+    listed = {collapse(world.records[rid].spec.content) for rid in kept if not line(rid).section}
+    printed = tuple(m for m in printed if m not in listed)
     trial = []
     for rid in treated:
         if rid in hidden or rid not in world.records:
@@ -755,7 +846,9 @@ def packet(
         ledger_revision=world.revision,
         budget_tokens=budget,
         status=report,
-    )
+        printed=printed,
+        named=tuple(named.items()),
+    ).settled()
 
 
 def exportable(world: World, labels: Labels, cfg: Config, state: State | None = None) -> list[RecordState]:

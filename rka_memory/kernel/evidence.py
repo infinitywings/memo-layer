@@ -215,6 +215,12 @@ def declared_message(words: str, cfg: Config, world: World | None = None, ev: Ev
     return said if pin is not None and reported and said in pinned_sentences(world, pin) else None
 
 
+def printed_messages(output: str, cfg: Config) -> list[str]:
+    """The messages the user declared for their check that stand whole in what it printed, in the order of the config."""
+    said = collapse(output)
+    return [m for m in dict.fromkeys(map(collapse, cfg.outcome.messages)) if m in said]
+
+
 def pinned_sentences(world: World, pin: Event) -> frozenset[str]:
     cache = world.__dict__.setdefault("_pin_sentences", {})
     if pin.id not in cache:

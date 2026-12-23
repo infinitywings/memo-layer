@@ -196,6 +196,7 @@ class Run:
             "prompts": {"author": "user"},
             "skills": {"dir": str(self.out / "skills"), "export_files": False},
             "trials": {"enabled": True},  # as registered; off by default since 2026-12-22
+            "packet": {"status": False},  # as registered; a declared message is reported after one failure since 2026-12-23
             "checks": {"isolation": {"python": str(self.python), "confine": confined_prefix(self.deny),
                                      "dir": str(self.scratch), "budget_seconds": 240}},
         }

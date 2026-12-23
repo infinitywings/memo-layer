@@ -38,7 +38,7 @@ def test_it_stands_apart_from_the_notes_and_keeps_its_words(memory, proj, tmp_pa
     check(MESSAGE)
     mem, _, _ = session(capsys, proj, tmp_path, "s1")
     state = mem.world().sessions["s1"].state
-    assert packet(mem, state) == ""  # after one failure nobody is told
+    assert packet(mem, state) == ""  # after one failure it is no order yet: only a session's start reports it
     mem, _, output = session(capsys, proj, tmp_path, "s2")
     rule = "every new function gets a docstring"
     spec = {"record_id": "r_rule", "kind": "constraint", "content": rule, "scope": {}}
@@ -223,3 +223,148 @@ def test_a_header_is_paid_for_only_when_it_is_shown(memory, proj, tmp_path, chec
         return views.packet(world, mem.labels(world), mem.cfg, state, arm="gated", channel="preview", budget_tokens=budget)
     fits = sum(map(views.estimate_tokens, (views.SOURCED_HEADER, "", views.CHECK_HEADER, f'- "{MESSAGE}"')))
     assert shown(fits).lines and not shown(fits - 1).lines
+
+
+# After one failure (docs/DESIGN_V4.md D9): the report of the last check, in the words that docs/E21.md tested as `once`.
+
+
+def test_after_one_failure_the_next_session_is_told_what_the_check_printed(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(MESSAGE)
+    mem, _, _ = session(capsys, proj, tmp_path, "s1")
+    assert records(mem) == {MESSAGE: "L1"} and view(mem, "s1").render() == f'{views.CHECK_STATUS_HEADER}\n- "{MESSAGE}"'
+    mem, _, _ = session(capsys, proj, tmp_path, "s2")  # which was told
+    delivered = [e for e in mem.ledger.read() if e.kind is Kind.PACKET_DELIVERED and e.session_id == "s2"][0]
+    assert (delivered.payload["status"], delivered.payload["record_ids"]) == (1, [])
+    # Printed in a second session it is asked for, and no longer also called no rule.
+    assert records(mem) == {MESSAGE: "L2"} and view(mem, "s2").render() == f'{views.CHECK_HEADER}\n- "{MESSAGE}"'
+
+
+def test_that_report_ends_with_a_pass_a_changed_config_or_the_users_word(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(OTHER, messages=[OTHER])
+    mem, _, _ = session(capsys, proj, tmp_path, "s1")
+    for gone in ({"messages": [MESSAGE]}, {"messages": [OTHER], "command": False}, {"messages": [OTHER], "isolation": False}, {"messages": [OTHER], "packet": {"status": False}}):
+        check(OTHER, **gone)
+        assert view(Memory.open(), "s1").render() == "", gone
+    check(OTHER, messages=[OTHER])
+    assert OTHER in view(Memory.open(), "s1").render() and view(Memory.open(), "s1", "prompt").render() == "" and view(Memory.open(), "s1", arm="none").render() == ""
+    mem = Memory.open()
+    (rid,) = mem.world().records
+    commands.run(mem, f"rkm reject {rid} the CLI is gone", "cli")
+    assert view(mem, "s1").render() == ""
+    session(capsys, proj, tmp_path, "s2")
+    assert view(Memory.open(), "s2").render() == ""  # it failed again, and the user has ruled
+
+
+def test_a_check_that_passes_ends_the_report(memory, proj, tmp_path, check, user_config, capsys):  # noqa: F811
+    check(OTHER, messages=[OTHER])
+    session(capsys, proj, tmp_path, "s1")
+    checks = {"isolation": {"python": sys.executable, "confine": [str(confine(tmp_path))]}, "outcome": {"command": ["/bin/sh", "-c", f"echo '{OTHER}'"], "messages": [OTHER]}}
+    user_config(gate={"validation": "attested"}, hooks={"background": "off"}, checks=checks)
+    mem, verdict, _ = session(capsys, proj, tmp_path, "s2")
+    assert verdict.payload["passed"] is True and view(mem, "s2").render() == ""
+
+
+def test_the_report_names_each_message_once_and_no_part_of_another(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(MESSAGE, OTHER, messages=[OTHER, MESSAGE, "the warehouse sends quantities", "a message it never prints"])
+    mem, _, _ = session(capsys, proj, tmp_path, "s1")
+    assert view(mem, "s1").render() == f'{views.CHECK_STATUS_HEADER.replace("the line below", "the lines below")}\n- "{OTHER}"\n- "{MESSAGE}"'
+
+
+def test_a_failed_tests_own_words_are_reported_as_that_test_alone(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(messages=[BOOLS], command=False)
+    pin(proj, capsys)
+    mem, _, _ = session(capsys, proj, tmp_path, "s1")
+    assert view(mem, "s1").render() == f"{views.STATUS_HEADER}\n- {SAID}"
+
+
+def test_what_the_user_confirmed_after_one_failure_is_asked_for_and_not_reported_too(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(OTHER, messages=[OTHER])
+    mem, _, _ = session(capsys, proj, tmp_path, "s1")
+    (rid,) = mem.world().records
+    commands.run(mem, f"rkm confirm {rid}", "cli")
+    assert view(mem, "s1").render() == f'{views.CHECK_HEADER}\n- "{OTHER}"'
+
+
+def test_a_check_that_could_not_run_reports_nothing(memory, proj, tmp_path, check, user_config, capsys):  # noqa: F811
+    checks = {"isolation": {"python": sys.executable, "confine": [str(confine(tmp_path))]}, "outcome": {"command": ["/bin/sh", "-c", f"echo '{OTHER}'; sleep 30"], "messages": [OTHER], "budget_seconds": 1}}
+    user_config(gate={"validation": "attested"}, hooks={"background": "off"}, checks=checks)
+    mem, verdict, _ = session(capsys, proj, tmp_path, "s1")
+    assert verdict.payload["passed"] is False and "ran out of time" in verdict.payload["error"] and view(mem, "s1").render() == ""
+
+
+@pytest.mark.parametrize("say", ["close {} project={project}", "close {} toolchain={toolchain}", "update {} project={project} functions are found by a decorator now", "correct {} the ops CLI offers what the registry holds"])
+def test_every_way_the_user_takes_a_message_back_ends_its_report(memory, proj, tmp_path, check, capsys, say):  # noqa: F811
+    check(OTHER, messages=[OTHER])
+    mem, _, _ = session(capsys, proj, tmp_path, "s1")
+    (rid,) = mem.world().records
+    state = mem.world().sessions["s1"].state
+    commands.run(mem, "rkm " + say.format(rid, project=state.project, toolchain=state.toolchain), "cli")
+    assert OTHER not in view(mem, "s1").render()
+    session(capsys, proj, tmp_path, "s2")
+    assert views.CHECK_STATUS_HEADER not in view(Memory.open(), "s2").render()
+
+
+def test_a_correction_that_the_user_takes_back_brings_the_report_back(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(OTHER, messages=[OTHER])
+    mem, _, _ = session(capsys, proj, tmp_path, "s1")
+    (rid,) = mem.world().records
+    commands.run(mem, f"rkm correct {rid} the ops CLI offers what the registry holds", "cli")
+    new = next(r for r in mem.world().records if r != rid)
+    commands.run(mem, f"rkm reject {new} my mistake", "cli")
+    assert view(mem, "s1").render() == f'{views.CHECK_STATUS_HEADER}\n- "{OTHER}"'
+
+
+def test_the_users_limit_stands_below_the_reported_line(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(OTHER, messages=[OTHER])
+    mem, _, _ = session(capsys, proj, tmp_path, "s1")
+    (rid,) = mem.world().records
+    commands.run(mem, f"rkm qualify {rid} private helpers are not registered", "cli")
+    limit = next(r for r in mem.world().records if r != rid)
+    start = view(mem, "s1")
+    assert start.render() == f'{views.CHECK_STATUS_HEADER}\n- "{OTHER}"\n  - [{limit}] private helpers are not registered (Source: the user confirmed it.)'
+    assert start.record_ids == (limit,) and view(mem, "s1", "prompt").record_ids == ()
+
+
+def test_a_limit_whose_line_is_not_shown_is_not_logged_as_shown():
+    limit = views.Line("r_q", "not for helpers", under=("r_1",))
+    shown = views.View("gated", "session_start", sourced=True, printed=(OTHER,), named=(("r_1", OTHER),), amendments=(limit,))
+    assert shown.settled().record_ids == ("r_q",) and views.replace(shown, printed=()).settled().record_ids == ()
+
+
+def test_a_message_in_force_costs_the_budget_once(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(MESSAGE)
+    for sid in ("s1", "s2"):
+        mem, _, _ = session(capsys, proj, tmp_path, sid)
+    world = mem.world()
+    fits = sum(map(views.estimate_tokens, (views.SOURCED_HEADER, "", views.CHECK_HEADER, f'- "{MESSAGE}"')))
+    def start(budget):
+        return views.packet(world, mem.labels(world), mem.cfg, world.sessions["s2"].state, arm="gated", channel="session_start", budget_tokens=budget).render()
+    assert start(fits) == f'{views.CHECK_HEADER}\n- "{MESSAGE}"'
+    assert start(fits - 1).startswith(f'{views.CHECK_STATUS_HEADER}\n- "{MESSAGE}"')  # left out there, the report still names it
+
+
+def test_a_part_of_a_failed_tests_sentence_is_not_reported_beside_it(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(messages=["booleans are not numbers"], command=False)
+    pin(proj, capsys)
+    for sid, header in (("s1", views.STATUS_HEADER), ("s2", views.PINNED_HEADER)):
+        mem, _, _ = session(capsys, proj, tmp_path, sid)
+        text = view(mem, sid).render()
+        assert text.startswith(header) and views.CHECK_STATUS_HEADER not in text
+
+
+def test_a_session_that_goes_on_is_not_told_of_what_the_user_took_back(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(OTHER, messages=[OTHER])
+    for sid in ("s1", "s2", "s3"):
+        mem, _, _ = session(capsys, proj, tmp_path, sid)
+    (rid,) = mem.world().records
+    commands.run(mem, f"rkm close {rid} project={mem.world().sessions['s3'].state.project}", "cli")
+    world = mem.world()
+    text = views.since_shown(view(mem, "s3"), world, mem.labels(world), mem.cfg, world.sessions["s3"].state, "s3").render()
+    assert text == views.NO_LONGER.format(f'"{OTHER}"', "it")
+
+
+def test_an_arm_that_lists_the_record_does_not_report_it_too(memory, proj, tmp_path, check, capsys):  # noqa: F811
+    check(OTHER, messages=[OTHER])
+    for sid in ("s1", "s2"):
+        mem, _, _ = session(capsys, proj, tmp_path, sid)
+        assert view(mem, sid, arm="ungated").render().count(OTHER) == 1

@@ -37,6 +37,9 @@ def test_the_product_shows_the_report_in_the_words_of_outy_since_the_run(fixture
     rule = views.Line("r_001a2205104552325b1e1", f'The user said: "{e20.e14.RULES[fixture]}"', stated=True)
     view = views.View("gated", "session_start", sourced=True, core=(rule,), status=(pins.sentence(name, e19.e5.CI, sentence),))
     assert view.render() == e21.memory(fixture, "outy")
+    # And by the PI's decision (docs/DESIGN_V4.md D9) a declared message in the words of `once`.
+    view = views.View("gated", "session_start", sourced=True, core=(rule,), printed=(e19.message(fixture),))
+    assert view.render() == e21.memory(fixture, "once")
 
 
 def test_the_plan_and_the_document_agree():

@@ -31,14 +31,16 @@ def test_the_workload_runner_switches_trials_on_unless_the_stream_says_otherwise
         paths.root.mkdir()
         run = SimpleNamespace(paths=paths, stream=replace(stream, config=config_mod.merge(stream.config, said)), arms=("gated",), protected=lambda: [], confine=None, dsh="none")
         runner.StreamRun._setup(run, 1, None)
-        assert config_mod.load(paths.config).trials.enabled is on
+        cfg = config_mod.load(paths.config)
+        assert cfg.trials.enabled is on and cfg.packet_status is False
 
 
 def test_the_benches_name_the_setting_they_were_registered_with(tmp_path, monkeypatch):
     monkeypatch.delenv("RKA_MEMORY_DIR", raising=False)
     assert e3_bench.memory_config(tmp_path, model="m", base_url="http://127.0.0.1:1", notepad_on=False).trials.enabled
-    for cls in (e4.Run, e14.Run):
-        assert cls("calc", "gated-start", 1, tmp_path / "w", tmp_path / "o", "m").memory_config()["trials"] == {"enabled": True}
+    for cls, report in ((e4.Run, False), (e14.Run, True)):
+        made = cls("calc", "gated-start", 1, tmp_path / "w", tmp_path / "o", "m").memory_config()
+        assert made["trials"] == {"enabled": True} and made["packet"] == {"status": report, "arms": ["gated"]}
     run = SimpleNamespace(ledger=tmp_path, arm="gated", model="m", out=tmp_path, python=Path(sys.executable), deny=(), scratch=tmp_path)
     monkeypatch.setattr(e6, "check_command", lambda task: ["true"])
     assert e6.Run.config(run, {})["trials"] == {"enabled": True}

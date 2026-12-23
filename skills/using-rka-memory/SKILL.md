@@ -1,6 +1,6 @@
 ---
 name: using-rka-memory
-description: How to act on the "Notes from earlier sessions (rka-memory)", "The user's own tests (rka-memory)", "The user's own check (rka-memory)" or "Validated memory (rka-memory)" block in your context, and on rka-memory MCP tool results. Use whenever such a block is present and bears on the task, when a note seems wrong or conflicts with the user's request, or when you follow a remembered procedure.
+description: How to act on the "Notes from earlier sessions (rka-memory)", "The user's own tests (rka-memory)", "The user's own check (rka-memory)", "State of the user's last check (rka-memory)" or "Validated memory (rka-memory)" block in your context, and on rka-memory MCP tool results. Use whenever such a block is present and bears on the task, when a note seems wrong or conflicts with the user's request, or when you follow a remembered procedure.
 ---
 
 # Using rka-memory notes
@@ -21,6 +21,12 @@ with an id, is a limit that the user added to it: apply both. Meet each line
 that bears on what you change, even where the request does not mention it. Where
 the request says the opposite of a line, follow the request, and tell the user
 which line the change does not meet.
+
+A section called "State of the user's last check" says what that check found
+when the last session ended. It is no rule, and it goes away once the check
+passes. Take a line into account where it bears on what you change. The check
+may stand outside this workspace, so a file you do not find is no reason to set
+a line aside. Here too the request comes first.
 
 ## Reading a note
 
